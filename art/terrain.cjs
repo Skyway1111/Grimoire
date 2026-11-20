@@ -1,5 +1,5 @@
 // Ground tiles, flora, trees and small props.
-module.exports = ({ material, bake, block, TAU, upright, slate, darkStone, road, soil, moss, pine, canopy, vesperLeaf, bark, darkIron, silver, bronze, obsidian, gold, ghost, moon, ember, bone, blue, enamel, dark }) => {
+module.exports = ({ material, glow, bake, block, TAU, upright, slate, darkStone, road, soil, moss, pine, canopy, vesperLeaf, bark, darkIron, silver, bronze, obsidian, gold, ghost, moon, ember, bone, blue, enamel, dark }) => {
 // Causeway flagstones, grassy banks, cliff skirts sinking into the marsh.
 const flag  = material(0x11151f, 0x1c2230, 0x283041, 0x363f53, 0x475268, 0x5c677d);
 const flagB = material(0x14131c, 0x201f2b, 0x2c2b39, 0x3a3848, 0x4b495b, 0x605d70);
@@ -8,49 +8,67 @@ const cliff = material(0x04070d, 0x090f18, 0x101a25, 0x1a2633, 0x263443);
 const petal = material(0x2a0f26, 0x4f1d3e, 0x7a3256, 0xa8516c, 0xd27e86);
 const amber = material(0x2b1408, 0x55270d, 0x8a4314, 0xc06a22, 0xe8a04a);
 
+const tuft  = { ...turf, blade: { h: 0.11, w: 0.014 } };
+const sprig = { ...turf, blade: { h: 0.045, w: 0.012 } };
+const lichen = material(0x0c1a1e, 0x16302e, 0x24493c, 0x3b6648, 0x5d8757, 0x8aa86c);
+const inlay = glow(0x3a2a14, 0x6e5220, 0xa8842e, 0xd8b84c);
+const toned = (m, d) => ({ ...m, mod: (x, y, z) => d + 0.05 * Math.sin(31 * x + 17 * z) });
+
 for (let v = 0; v < 5; v++) {
-  bake('road' + v, 0.058, (s, b) => {
-    s.box([0, -0.125, 0], [0.504, 0.095, 0.504], soil);
-    const sx = (b.R() - 0.5) * 0.18, sz = (b.R() - 0.5) * 0.18;
-    for (const [x0, x1] of [[-0.5, sx], [sx, 0.5]])
-      for (const [z0, z1] of [[-0.5, sz], [sz, 0.5]]) {
-        const split = b.R() < 0.3, cut = x0 + (x1 - x0) * (0.4 + b.R() * 0.2);
-        for (const [a, c] of split ? [[x0, cut], [cut, x1]] : [[x0, x1]])
-          s.box([(a + c) / 2, -0.052 + b.R() * 0.018, (z0 + z1) / 2], [(c - a) / 2 - 0.02, 0.05, (z1 - z0) / 2 - 0.02],
-            b.R() < 0.25 ? flagB : flag, { bump: [0.007, 9], rd: 0.035 });
+  // Flagstones: a jittered 3x3 of worn slabs, some merged into long stones, each its own tone and tilt; moss in the seams.
+  bake('road' + v, 0.036, (s, b) => {
+    s.box([0, -0.125, 0], [0.504, 0.085, 0.504], soil, { res: 0.06 });
+    const cut = [-0.5, -0.17 + (b.R() - 0.5) * 0.09, 0.17 + (b.R() - 0.5) * 0.09, 0.5];
+    for (let j = 0; j < 3; j++) {
+      const shift = (b.R() - 0.5) * 0.12, xs = [-0.5, -0.17 + shift, 0.17 + shift, 0.5];
+      for (let i = 0; i < 3; i++) {
+        const wide = i < 2 && b.R() < 0.28, x0 = xs[i], x1 = xs[wide ? ++i + 1 : i + 1];
+        const worn = b.R(), mat = toned(worn < 0.22 ? flagB : flag, (b.R() - 0.5) * 0.24 + 0.05);
+        s.box([(x0 + x1) / 2, -0.05 + b.R() * 0.022, (cut[j] + cut[j + 1]) / 2], [(x1 - x0) / 2 - 0.014, 0.05, (cut[j + 1] - cut[j]) / 2 - 0.014], mat,
+          { bump: [0.006, 14], rd: 0.028, ax: [[1, 0, (b.R() - 0.5) * 0.05], [0, 1, 0], [0, 0, 1]] });
+        if (worn > 0.86) s.ball([x0 + 0.03, -0.004, cut[j] + 0.03], [0.07, 0.012, 0.05], lichen, { res: 0.03 });
       }
-    if (v % 2 === 0) s.ball([sx + (b.R() - 0.5) * 0.5, -0.012, sz], [0.09, 0.02, 0.05], turf, { res: 0.05 });
+    }
+    if (v % 2) s.ball([(b.R() - 0.5) * 0.8, -0.03, cut[1 + (v >> 1) % 2]], [0.05 + b.R() * 0.04, 0.012, 0.02], sprig, { res: 0.022 });
+    if (v === 3) s.torus([0.02, 0.004, -0.01], 0.09, 0.006, inlay, { res: 0.014 });
     s.pre = (_, y) => y >= -0.15;
   });
 
-  bake('bank' + v, 0.07, (s, b) => {
-    s.box([0, -0.17, 0], [0.51, 0.10, 0.56], soil, { bump: [0.02, 11] });
-    for (let i = 0; i < 6; i++)
-      s.ball([b.R() * 0.8 - 0.4, -0.085 + b.R() * 0.02, b.R() * 0.84 - 0.42],
-        [0.16 + b.R() * 0.12, 0.035 + b.R() * 0.03, 0.16 + b.R() * 0.12], turf, { res: 0.06 });
-    if (v === 1 || v === 3) s.rock([b.R() * 0.6 - 0.3, -0.06, b.R() * 0.6 - 0.3], [0.09, 0.06, 0.08], darkStone);
-    const bloom = v === 2 ? amber : petal;
-    for (let i = 0; i < (v % 3 === 0 ? 5 : 1); i++) {
-      const x = b.R() * 0.7 - 0.35, z = b.R() * 0.7 - 0.35, h = 0.06 + b.R() * 0.06;
-      s.tube([[x, -0.05, z], [x, h, z]], 0.008, 0.006, turf, { res: 0.02 });
-      s.ball([x, h + 0.012, z], [0.03, 0.018, 0.03], bloom, { res: 0.018 });
+  // Marsh lawn: one rolling sod of long grass with worn hollows, a stone or two breaking through.
+  bake('bank' + v, 0.036, (s, b) => {
+    s.box([0, -0.17, 0], [0.51, 0.09, 0.56], soil, { bump: [0.02, 11], res: 0.07 });
+    s.box([0, -0.10, 0], [0.508, 0.03, 0.558], tuft, { bump: [0.022, 5 + v] });
+    for (let i = 0; i < 3; i++)
+      s.ball([b.R() * 0.7 - 0.35, -0.085, b.R() * 0.76 - 0.38], [0.13 + b.R() * 0.1, 0.03 + b.R() * 0.022, 0.13 + b.R() * 0.1], tuft);
+    if (v === 1 || v === 3) {
+      const x = b.R() * 0.6 - 0.3, z = b.R() * 0.6 - 0.3;
+      s.rock([x, -0.055, z], [0.10, 0.06, 0.08], toned(darkStone, 0.16), { res: 0.03 });
+      s.ball([x - 0.02, -0.01, z], [0.06, 0.016, 0.05], lichen, { res: 0.03 });
     }
     s.pre = (_, y) => y >= -0.21;
   });
 }
 
-bake('kerb', 0.07, (s, b) => {
+// Kerb: three rounded border stones, the middle one proud, moss creeping up from the lawn side.
+bake('kerb', 0.036, (s, b) => {
   for (let i = 0; i < 3; i++)
-    s.box([(i - 1) * 0.333, -0.035 + b.R() * 0.02, (b.R() - 0.5) * 0.03], [0.158, 0.06, 0.066], i === 1 ? flagB : flag, { bump: [0.008, 12], rd: 0.03 });
+    s.box([(i - 1) * 0.333, -0.03 + b.R() * 0.024, (b.R() - 0.5) * 0.03], [0.156, 0.066, 0.064], toned(i === 1 ? flagB : flag, 0.12 + (b.R() - 0.5) * 0.2), { bump: [0.008, 12], rd: 0.034 });
+  s.ball([-0.2, 0.0, 0.05], [0.12, 0.03, 0.03], lichen, { res: 0.03 });
+  s.ball([0.24, -0.02, 0.06], [0.08, 0.02, 0.03], sprig, { res: 0.024 });
   s.pre = (_, y) => y > -0.08;
 });
 
-bake('shore', 0.075, (s, b) => {
+// Shore: a stepped face of dark basalt columns under an overhanging lip of sod.
+bake('shore', 0.05, (s, b) => {
   for (let i = 0; i < 7; i++) {
     const x = (i - 3) * 0.16 + (b.R() - 0.5) * 0.05, z = 0.02 + b.R() * 0.1, h = 0.45 + b.R() * 0.3;
-    s.rock([x, -0.12 - h * 0.5, z], [0.1 + b.R() * 0.05, h * 0.55, 0.12 + b.R() * 0.05], cliff);
+    s.rock([x, -0.12 - h * 0.5, z], [0.1 + b.R() * 0.05, h * 0.55, 0.12 + b.R() * 0.05], toned(cliff, 0.1 + (b.R() - 0.5) * 0.3));
   }
-  s.box([0, -0.1, -0.02], [0.5, 0.05, 0.1], turf, { res: 0.07 });
+  s.box([0, -0.1, -0.02], [0.5, 0.04, 0.1], tuft, { res: 0.036, bump: [0.02, 7] });
+  for (let i = 0; i < 4; i++) {
+    const x = b.R() - 0.5;
+    s.tube([[x, -0.1, 0.08], [x + 0.02, -0.22 - b.R() * 0.14, 0.15]], 0.016, 0.006, lichen, { res: 0.026 });
+  }
 });
 
 bake('reeds', 0.034, (s, b) => {

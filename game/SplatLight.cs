@@ -1,24 +1,63 @@
 using System;
 using Godot;
 
-// Unsorted additive 3D Gaussian splats rebuilt every frame and drawn depth-tested in one batch.
+/// Effect ramps, dark to white-hot. The first ten follow School order.
+public enum Ramp { Flame, Tide, Storm, Frost, Iron, Blight, Force, Link, Time, Astral, Smoke, Steam, Shade, Rift, Blood, Soul, Water, Ice, Char, Mire }
+
+// 3D Gaussian splats rebuilt every frame and drawn in one batch. Solid batches are opaque, depth-written effect
+// particles colored by Ink(); the other kind is additive light.
 public partial class SplatLight : MultiMeshInstance3D
 {
+    public static readonly string[][] Ramps =
+    [
+        ["3a0d0a", "7a1808", "b8300c", "e8581a", "ff8a2a", "ffb845", "ffe27a", "fff8d8"],
+        ["06222e", "0b3d4c", "11606a", "1c8a8a", "33b5a8", "62d9c4", "a2f2de", "e4fff6"],
+        ["1a0f3a", "2e1a66", "4a2a9c", "6c44d0", "9068f0", "b698ff", "dccbff", "fbf6ff"],
+        ["0c2238", "153d5c", "235f86", "3a8ab2", "62b4d6", "96d8ee", "c8f0fa", "f4feff"],
+        ["14161c", "262a34", "3c4452", "5a6676", "808c9a", "a8b4be", "d0d8dc", "f6f8f6"],
+        ["0c1a08", "1a3210", "2c5216", "477a1e", "6ea62c", "9cd044", "cdf070", "f4ffc0"],
+        ["1c0a30", "381456", "5a2084", "8232b4", "ac50dc", "d07cf4", "eab0ff", "fdeaff"],
+        ["2a1408", "4f2a10", "7c481c", "a86c2c", "d09448", "ecbc70", "fbe0a4", "fff8e0"],
+        ["2e1c06", "573a0a", "856012", "b88a28", "dcb040", "f2d264", "fdeb9c", "fffbe0"],
+        ["3a2206", "70460a", "a87010", "dca024", "f8c840", "ffe274", "fff2b0", "ffffff"],
+        ["07080c", "0e1016", "171a22", "232730", "32363f", "44474e"],
+        ["2c3c4c", "46596a", "66798a", "8b9dab", "b3c2cb", "dbe6e8"],
+        ["020308", "04060c"],
+        ["0d0620", "1e0c44", "361672", "5626a8", "7a40d8", "a468f4", "cfa4ff", "f2e4ff"],
+        ["2a0408", "5c0a10", "961418", "cc2a20", "f2543a", "ff8c6a"],
+        ["0a2440", "144a78", "2478aa", "42a8d0", "7ad2e8", "b8f0f8", "f0ffff"],
+        ["04141e", "072430", "0a3744", "0f4f5c", "187078", "2c9896", "5cc4b6", "a8ecd8"],
+        ["10283c", "1c4460", "2e6688", "4a8eb0", "74b6d4", "a6d8ec", "d6f2fa", "ffffff"],
+        ["050406", "0c090a", "17100e", "241512", "5a1a0c", "a8340e", "f06a1a", "ffc04a"],
+        ["060a06", "0c160a", "142410", "1e3814", "2c501a", "4a7a22", "86b83a", "d2f070"],
+    ];
+    public static int FirstRow;
+
+    /// Solid-batch color: ramp position t (0 dark .. 1 hottest); cover 1 is opaque, below 1 stipples, 2 hardens the rim.
+    public static Color Ink(Ramp ramp, float t, float cover = 1) =>
+        new(FirstRow + (int)ramp, Mathf.Clamp(t, 0, 0.999f), cover * 0.5f, ramp is Ramp.Smoke or Ramp.Steam ? 5 : ramp is Ramp.Shade or Ramp.Water or Ramp.Mire or Ramp.Ice or Ramp.Char ? 6 : 4);
+
     float[] buffer = new float[256 * 16];
     int count, lowFrames;
 
-    public SplatLight()
+    public SplatLight(Material material)
     {
         Multimesh = new MultiMesh {
             TransformFormat = MultiMesh.TransformFormatEnum.Transform3D, UseColors = true,
             Mesh = SplatScene.SplatMesh, InstanceCount = 256, VisibleInstanceCount = 0
         };
-        MaterialOverride = new ShaderMaterial { Shader = GD.Load<Shader>("res://splats/radiance.gdshader"), RenderPriority = 5 };
+        MaterialOverride = material;
         CastShadow = ShadowCastingSetting.Off;
     }
 
     public void Ellipsoid(Vector3 p, Vector3 axes, Color c) => Add(Basis.FromScale(axes), p, c);
     public void Dot(Vector3 p, float radius, Color c) => Ellipsoid(p, Vector3.One * radius, c);
+    /// Flat disc facing along normal.
+    public void Disc(Vector3 p, Vector3 normal, float radius, Color c)
+    {
+        var x = (Mathf.Abs(normal.Y) < 0.96f ? normal.Cross(Vector3.Up) : normal.Cross(Vector3.Right)).Normalized();
+        Add(new Basis(x * radius, normal * (radius * 0.04f), x.Cross(normal) * radius), p, c);
+    }
 
     public void Stroke(Vector3 a, Vector3 b, float width, Color c)
     {
@@ -30,7 +69,7 @@ public partial class SplatLight : MultiMeshInstance3D
         Add(new Basis(x * width, delta * 0.54f, x.Cross(y) * width), (a + b) * 0.5f, c);
     }
 
-    void Add(Basis b, Vector3 p, Color c)
+    public void Add(Basis b, Vector3 p, Color c)
     {
         if (count * 16 == buffer.Length) Array.Resize(ref buffer, buffer.Length * 2);
         SplatScene.WriteInstance(buffer, count++ * 16, b, p, c);

@@ -4,11 +4,13 @@ render_mode unshaded, cull_disabled, skip_vertex_transform, shadows_disabled;
 
 // Splat COLOR = (ramp row, baked light 0..1, baked lantern light, kind). Night, lamps and spells walk each
 // splat along its own material ramp; the fragment picks the ramp stop with an ordered dither on the art grid.
+// Effect particles are unlit: COLOR.b is coverage (0.5 = solid, less stipples, more hardens the rim). FX glows and cools
+// along its ramp from core to rim, SMOKE only cools, FLAT is one stop.
 uniform sampler2D palette : source_color, filter_nearest;
 uniform vec4 u_light_pos[16]; // xyz = world pos, w = 1 / radius
 uniform vec4 u_light_col[16]; // rgb = linear color, a = intensity
 uniform int u_light_count = 0;
-uniform float u_night = 0.62;
+uniform float u_night = 0.82;
 uniform vec4 u_island = vec4(11.0, 6.5, 0.09, 0.15); // xz center, 1 / radii: darkness gathers outside
 uniform float u_dither = 0.5;
 uniform vec3 u_lamp = vec3(1.0, 0.52, 0.18);
@@ -16,13 +18,14 @@ uniform vec3 u_lamp = vec3(1.0, 0.52, 0.18);
 instance uniform vec4 tint : source_color = vec4(1.0);
 instance uniform vec3 gait = vec3(0.0);
 
-const float FOLIAGE = 1.0, METAL = 2.0, GLOW = 3.0;
+const float FOLIAGE = 1.0, METAL = 2.0, GLOW = 3.0, FX = 4.0, SMOKE = 5.0, FLAT = 6.0;
 const vec3 SUN = vec3(-0.48, 0.77, 0.42);
 const float BAYER[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
 
 varying vec2 kernel;
 varying flat vec3 lit;    // ramp row, light, kind
 varying flat vec3 shift;  // color multiplier: light hue, status tint, glow
+varying flat float cover;
 
 void vertex() {
 	kernel = VERTEX.xy * 3.6;
@@ -46,7 +49,11 @@ void vertex() {
 		}
 		VERTEX = vpos;
 
-		if (kind == GLOW) {
+		cover = COLOR.b * 2.0;
+		if (kind >= FX) {
+			lit = vec3(COLOR.r, COLOR.g, kind);
+			shift = vec3(1.0);
+		} else if (kind == GLOW) {
 			float pulse = 1.0 + 0.07 * sin(TIME * 3.4 + world.y * 5.2 + world.x * 1.7);
 			lit = vec3(COLOR.r, COLOR.g, kind);
 			shift = tint.rgb * pulse;
@@ -88,15 +95,23 @@ void fragment() {
 	if (d2 > 2.75 + 0.25 * (float(q.x & 1) + 2.0 * float(q.y & 1))) discard;
 	int row = int(lit.x + 0.5);
 	int len = int(texelFetch(palette, ivec2(0, row), 0).a * 255.0 / 16.0 + 0.5);
-	float t = lit.y - 0.03 * d2;
+	float fall = 0.03;
+	if (lit.z >= FX) {
+		if (bayer >= cover * clamp(2.0 - d2 * 0.66, 0.0, 1.0)) discard;
+		fall = lit.z == FLAT ? 0.0 : 0.085;
+	}
+	float t = lit.y - fall * d2;
 	int stop = clamp(int(floor(t * float(len) + (bayer - 0.5) * u_dither)), 0, len - 1);
 	vec3 color = texelFetch(palette, ivec2(stop, row), 0).rgb;
-	if (lit.z == GLOW) {
+	if (lit.z == FX) {
+		float v = max(color.r, max(color.g, color.b));
+		color *= 0.92 + 0.75 * v * v;
+	} else if (lit.z == GLOW) {
 		// A tint (crests, runes) gives a grey glow ramp its hue; the top stop burns toward white.
 		float v = max(color.r, max(color.g, color.b));
 		vec3 deep = pow(max(shift, vec3(0.001)), vec3(1.4));
 		vec3 crest = mix(deep, shift, smoothstep(0.25, 0.8, v)) * (0.3 + 1.25 * v) + mix(shift, vec3(1.0), 0.5) * smoothstep(0.82, 1.0, v) * 0.5;
 		color = min(shift.r, min(shift.g, shift.b)) > 0.97 * max(shift.r, max(shift.g, shift.b)) ? color * (0.85 + 0.35 * v) : crest;
-	} else color *= shift;
+	} else if (lit.z < FX) color *= shift;
 	ALBEDO = color;
 }

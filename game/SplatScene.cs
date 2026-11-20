@@ -11,7 +11,7 @@ public partial class SplatScene : Node3D
     static readonly Dictionary<string, Splat[]> Catalog = [];
     static readonly Dictionary<string, MultiMesh> Models = [];
     static ArrayMesh? splatMesh;
-    static ShaderMaterial gaussian = null!, shadow = null!, portal = null!, inkPost = null!;
+    static ShaderMaterial gaussian = null!, radiance = null!, umbra = null!, inkPost = null!;
     const string Assets = "res://splats/";
 
     // One triangle with inradius 0.5 per splat: at art resolution vertices cost more than the corner fragments it wastes.
@@ -67,6 +67,9 @@ public partial class SplatScene : Node3D
     readonly List<int> expired = [];
     readonly List<(Node3D Body, float Time)> fallen = [];
     readonly List<(MultiMeshInstance3D Ring, float Speed)> spinners = [];
+    readonly List<(Vector3 P, float Radius, float Yaw, Ramp Ramp)> portals = [];
+    /// Per-frame effect batches: additive light, solid ink particles, multiplied shadow.
+    protected SplatLight light = null!, ink = null!, shade = null!;
     protected Camera3D camera = null!;
     protected Node3D stage = null!;
     protected ShaderMaterial? waterMat;
@@ -77,7 +80,7 @@ public partial class SplatScene : Node3D
 
     sealed record Pedestal(Node3D Root, Socket Socket, MultiMeshInstance3D Focus, MultiMeshInstance3D? Infusion, MultiMeshInstance3D? Halo);
 
-    sealed record Actor(string Key, Node3D Root, MultiMeshInstance3D Model, MeshInstance3D Shadow, MultiMeshInstance3D Ice)
+    sealed record Actor(string Key, Node3D Root, MultiMeshInstance3D Model, MultiMeshInstance3D Ice)
     {
         public float Angle;
         public int Frame;
@@ -85,8 +88,6 @@ public partial class SplatScene : Node3D
         public Vector3 Gait;
     }
 
-    static readonly PlaneMesh Footprint = new() { Size = new Vector2(0.95f, 0.82f) };
-    static readonly SphereMesh Iris = new() { Radius = 0.5f, Height = 1, RadialSegments = 48, Rings = 14 };
     static readonly QuadMesh PostQuad = new() { Size = new Vector2(2, 2), FlipFaces = true };
 
     // Shared 16-slot dynamic point-light arrays (pushed once per frame to gaussian & water shaders).
@@ -136,8 +137,8 @@ public partial class SplatScene : Node3D
     {
         if (Catalog.Count != 0) return;
         gaussian = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "gaussian.gdshader") };
-        shadow = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "shadow.gdshader"), RenderPriority = 1 };
-        portal = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "portal.gdshader") };
+        radiance = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "radiance.gdshader"), RenderPriority = 5 };
+        umbra = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "shade.gdshader"), RenderPriority = 1 };
         inkPost = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "ink_post.gdshader"), RenderPriority = -10 };
         var bytes = Godot.FileAccess.GetFileAsBytes(CatalogPath);
         if (bytes.Length == 0) throw new InvalidDataException($"Missing splat catalog {CatalogPath}");
@@ -146,16 +147,18 @@ public partial class SplatScene : Node3D
         unpacked.Position = 0;
         using var reader = new BinaryReader(unpacked);
         if (reader.ReadUInt32() != 0x324b4e49) throw new InvalidDataException("Invalid Ink Studio splat catalog");
-        ramps = new Color[reader.ReadByte()][];
+        SplatLight.FirstRow = reader.ReadByte();
+        ramps = new Color[SplatLight.FirstRow + SplatLight.Ramps.Length][];
         var image = Image.CreateEmpty(8, ramps.Length, false, Image.Format.Rgba8);
         for (int r = 0; r < ramps.Length; r++)
         {
-            int length = reader.ReadByte();
-            reader.ReadByte();
+            var fx = r < SplatLight.FirstRow ? null : SplatLight.Ramps[r - SplatLight.FirstRow];
+            int length = fx?.Length ?? reader.ReadByte();
+            if (fx == null) reader.ReadByte();
             ramps[r] = new Color[length];
             for (int k = 0; k < length; k++)
             {
-                var c = Color.Color8(reader.ReadByte(), reader.ReadByte(), reader.ReadByte());
+                var c = fx != null ? new Color(fx[k]) : Color.Color8(reader.ReadByte(), reader.ReadByte(), reader.ReadByte());
                 ramps[r][k] = c;
                 image.SetPixel(k, r, c with { A = length * 16 / 255f });
             }
@@ -184,21 +187,50 @@ public partial class SplatScene : Node3D
         return ramp[Math.Clamp((int)(splat.G * ramp.Length), 0, ramp.Length - 1)];
     }
 
-    void Portal(Node3D parent, Vector3 p, float diameter, float yaw, Color color, float spinSpeed)
+    void Portal(Node3D parent, Vector3 p, float diameter, float yaw, Ramp ramp, float spinSpeed)
     {
-        var iris = new MeshInstance3D { Mesh = Iris, MaterialOverride = portal, Position = p,
-            Rotation = new Vector3(0, yaw, 0), Scale = new Vector3(diameter, diameter, diameter * 0.28f),
-            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
-        parent.AddChild(iris);
-        iris.SetInstanceShaderParameter("rune", color);
-
-        // Live rotating 3D celestial astrolabe ring around the portal (Silicon Jungle diorama signature!)
+        portals.Add((p, diameter * 0.5f, yaw, ramp));
         var ring = Model("astrolabe");
         ring.Position = p;
         ring.Rotation = new Vector3(0, yaw, 0);
         ring.Scale = Vector3.One * (diameter * 0.755f);
         parent.AddChild(ring);
         spinners.Add((ring, spinSpeed));
+    }
+
+    protected void FlushEffects() { light.Flush(); ink.Flush(); shade.Flush(); }
+
+    void Effects(Node3D parent, Aabb bounds)
+    {
+        parent.AddChild(light = new SplatLight(radiance) { CustomAabb = bounds });
+        parent.AddChild(ink = new SplatLight(gaussian) { CustomAabb = bounds });
+        parent.AddChild(shade = new SplatLight(umbra) { CustomAabb = bounds });
+    }
+
+    // A funnel of ink streaks spiralling into a dark throat, embers of light escaping the rim.
+    protected void DrawPortals(float time)
+    {
+        foreach (var (p, radius, yaw, ramp) in portals)
+        {
+            Vector3 n = new(Mathf.Sin(yaw), 0, Mathf.Cos(yaw)), right = new(n.Z, 0, -n.X);
+            ink.Disc(p - n * 0.05f, n, radius * 0.62f, SplatLight.Ink(Ramp.Shade, 0.2f, 2));
+            for (int i = 0; i < 132; i++)
+            {
+                int arm = i % 6;
+                float f = Mathf.PosMod(i / 132f * 6 + arm * 0.37f + time * 0.16f, 1);
+                float r = radius * (0.96f - 0.80f * f), a = arm * Mathf.Tau / 6 + f * 3.4f + time * 0.5f + 0.35f * Mathf.Sin(time * 0.7f + arm);
+                Vector3 At(float rr, float aa, float ff) => p + (right * Mathf.Cos(aa) + Vector3.Up * Mathf.Sin(aa)) * rr - n * (ff * ff * radius * 0.42f);
+                float heat = Mathf.Sin(Mathf.Pi * Mathf.Min(1, f * 1.5f + 0.12f));
+                ink.Stroke(At(r, a, f), At(r - radius * 0.11f, a + 0.42f, f + 0.1f), radius * (0.058f - 0.036f * f),
+                    SplatLight.Ink(ramp, 0.16f + 0.80f * heat * (0.55f + 0.45f * Noise.H01(i, 3, 1)), 2));
+            }
+            for (int i = 0; i < 14; i++)
+            {
+                float k = Mathf.PosMod(time * 0.22f + i / 14f, 1), a = i * 2.399f + time * 0.3f;
+                ink.Dot(p + (right * Mathf.Cos(a) + Vector3.Up * Mathf.Sin(a)) * radius * (0.9f + 0.5f * k) + n * (0.1f + 0.5f * k), 0.022f * (1 - k) + 0.006f,
+                    SplatLight.Ink(ramp, 0.95f - 0.5f * k, 2));
+            }
+        }
     }
 
     static MultiMesh Pack(IReadOnlyList<Splat> splats, bool creature = false, bool flying = false)
@@ -479,6 +511,8 @@ public partial class SplatScene : Node3D
         actorPool.Clear();
         fallen.Clear();
         spinners.Clear();
+        portals.Clear();
+        Effects(stage, new Aabb(new Vector3(-8, -2, -8), new Vector3(lv.W + 16, 12, lv.H + 16)));
         camera = Camera(stage, Vector3.Zero, new Vector3(0, 1, 1), 16);
         Island(new Vector2(lv.W * 0.5f, lv.H * 0.5f), new Vector2(lv.W * 0.56f, lv.H * 0.64f));
         ResetCamera();
@@ -571,7 +605,7 @@ public partial class SplatScene : Node3D
                         float size = tile == 'G' ? 1.33f : 1.06f;
                         var iris = p + Vector3.Up * size;
                         Stamp(ink, "gate", p with { Y = -0.03f }, size, gateYaw);
-                        Portal(stage, iris, 1.02f * size, gateYaw, new Color(tile == 'G' ? "ffd184" : "9d7dff"), tile == 'G' ? 0.28f : -0.35f);
+                        Portal(stage, iris, 1.02f * size, gateYaw, tile == 'G' ? Ramp.Astral : Ramp.Rift, tile == 'G' ? 0.28f : -0.35f);
                         break;
                     case '#':
                         var side = Road(x + 1, y) ? Vector3.Right : Road(x - 1, y) ? Vector3.Left : Road(x, y + 1) ? Vector3.Back : Road(x, y - 1) ? Vector3.Forward : Vector3.Zero;
@@ -599,8 +633,6 @@ public partial class SplatScene : Node3D
             if (chunk.Count > 0) stage.AddChild(Draw(Pack(chunk)));
     }
 
-    // Animated Title Screen Reliquary Diorama with spinning Astrolabe Portal, dynamic lighting & floating arcane motes!
-    SplatLight? titleMotes;
     float titleClock;
 
     /// Dev view: catalog models in a row on flagstones under a warm and a cool lamp.
@@ -666,7 +698,7 @@ public partial class SplatScene : Node3D
             Stamp(ink, "abbey", new Vector3(0.7f, -0.25f, -2.9f), new Vector3(1.45f, 1.62f, 1.4f), 0, 0.65f);
             Stamp(ink, "abbey", new Vector3(-3.15f, -0.25f, -3.3f), 1.15f, 0.11f, 0.48f);
             Stamp(ink, "ruin", new Vector3(3.7f, -0.2f, -1.7f), 1.37f, -0.28f, 0.68f);
-            root.Portal(root, new Vector3(0.68f, 2.82f, -2.72f), 1.92f, 0, new Color("6ae8f0"), 0.24f);
+            root.Portal(root, new Vector3(0.68f, 2.82f, -2.72f), 1.92f, 0, Ramp.Tide, 0.24f);
             Stamp(ink, "vesper", new Vector3(3.38f, -0.30f, -1.76f), 1.68f, 0.68f);
             Stamp(ink, "alder", new Vector3(-2.9f, -0.30f, -2.0f), 1.35f);
             var random = new Random(781);
@@ -684,15 +716,14 @@ public partial class SplatScene : Node3D
             BakeLight([ink], water, new Vector2(-9, -9), 18, 18);
             root.AddChild(Draw(Pack(ink)));
 
-            root.titleMotes = new SplatLight { CustomAabb = new Aabb(new Vector3(-10, -2, -10), new Vector3(20, 12, 20)) };
-            root.AddChild(root.titleMotes);
+            root.Effects(root, new Aabb(new Vector3(-10, -2, -10), new Vector3(20, 12, 20)));
         };
         return root;
     }
 
     public override void _Process(double dt)
     {
-        if (level != null || titleMotes == null) return; // Battlefield updates in WorldView._Process
+        if (level != null || portals.Count == 0) return; // Battlefield updates in WorldView._Process
         float fdt = (float)dt;
         titleClock += fdt;
         UpdateCamera(fdt);
@@ -711,20 +742,19 @@ public partial class SplatScene : Node3D
             float a = i * 2.399f + titleClock * 0.35f;
             float r = 0.9f + 2.8f * Noise.H01(i, 3, 7);
             var p = new Vector3(Mathf.Cos(a) * r, 0.15f + k * 4.4f, Mathf.Sin(a) * r - 0.6f);
-            var c = i % 3 == 0 ? new Color(1.0f, 0.76f, 0.32f, Mathf.Sin(k * Mathf.Pi) * 0.85f)
-                : new Color(0.32f, 0.92f, 0.96f, Mathf.Sin(k * Mathf.Pi) * 0.80f);
-            titleMotes.Dot(p, 0.036f + 0.02f * (i % 2), c);
+            ink.Dot(p, 0.014f + 0.008f * (i % 2), SplatLight.Ink(i % 3 == 0 ? Ramp.Astral : Ramp.Tide, 0.45f + 0.5f * Mathf.Sin(k * Mathf.Pi), 2));
         }
-        Shaft(titleMotes, new Vector3(1.4f, 0, -1.6f), 0.32f, titleClock, 1);
-        Shaft(titleMotes, new Vector3(-2.6f, 0, -0.8f), 0.22f, titleClock, 4);
+        Shaft(new Vector3(1.4f, 0, -1.6f), 0.32f, titleClock, 1);
+        Shaft(new Vector3(-2.6f, 0, -0.8f), 0.22f, titleClock, 4);
+        DrawPortals(titleClock);
         FlushLights();
-        titleMotes.Flush();
+        FlushEffects();
     }
 
     static readonly Vector3 Moon = new Vector3(-0.48f, 0.77f, 0.42f).Normalized();
 
     // Moonlight falling in a slow-breathing shaft onto g, dust drifting down it, a pale pool where it lands.
-    protected void Shaft(SplatLight light, Vector3 g, float width, float time, int seed)
+    protected void Shaft(Vector3 g, float width, float time, int seed)
     {
         float breathe = 0.65f + 0.35f * Mathf.Sin(time * 0.31f + seed * 1.7f);
         light.Stroke(g, g + Moon * 8, width, new Color(0.55f, 0.68f, 1.0f, 0.09f * breathe));
@@ -732,8 +762,8 @@ public partial class SplatScene : Node3D
         for (int j = 0; j < 7; j++)
         {
             float k = Mathf.PosMod(time * 0.045f + j / 7f + seed * 0.13f, 1), a = seed * 2.1f + j * 2.4f + time * 0.2f;
-            light.Dot(g + Moon * (0.3f + k * 4.5f) + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * 0.22f, 0.022f,
-                new Color(0.85f, 0.92f, 1.0f, Mathf.Sin(k * Mathf.Pi) * 0.7f));
+            ink.Dot(g + Moon * (0.3f + k * 4.5f) + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * 0.22f, 0.011f,
+                SplatLight.Ink(Ramp.Soul, 0.5f + 0.45f * Mathf.Sin(k * Mathf.Pi), Mathf.Sin(k * Mathf.Pi) * 2));
         }
     }
 
@@ -831,25 +861,18 @@ public partial class SplatScene : Node3D
         {
             var reused = stack.Pop();
             reused.Root.Show();
-            reused.Shadow.Show();
             reused.Ice.Hide();
             return reused;
         }
         var root = new Node3D();
         var model = Model(key, true);
-        var spot = new MeshInstance3D {
-            Mesh = Footprint,
-            MaterialOverride = shadow, Position = new Vector3(0.06f, 0.045f, 0.08f),
-            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
-        };
         var ice = Model("ice_shard");
         ice.SetInstanceShaderParameter("tint", Pal.Of(School.Frost, 2));
         ice.Hide();
-        root.AddChild(spot);
         root.AddChild(model);
         root.AddChild(ice);
         stage.AddChild(root);
-        return new Actor(key, root, model, spot, ice);
+        return new Actor(key, root, model, ice);
     }
 
     void ReleaseActor(Actor actor)
@@ -871,7 +894,6 @@ public partial class SplatScene : Node3D
     {
         if (actors.Remove(id, out var actor))
         {
-            actor.Shadow.Hide();
             actor.Ice.Hide();
             fallen.Add((actor.Root, 0));
         }
@@ -911,7 +933,7 @@ public partial class SplatScene : Node3D
                 var gait = new Vector3(Mathf.Sin(actor.Angle) * swing, swing, Mathf.Cos(actor.Angle) * swing);
                 if (actor.Gait != gait) { actor.Model.SetInstanceShaderParameter("gait", gait); actor.Gait = gait; }
                 actor.Model.Scale = Vector3.One * size;
-                actor.Shadow.Scale = Vector3.One * size;
+                shade.Ellipsoid(p + new Vector3(0.05f, 0.07f, 0.06f), new Vector3(0.16f, 0.004f, 0.14f) * size, new Color(0.16f, 0.17f, 0.30f, 0.9f));
                 // True 3D sculpted ice crystal prison encasing Frozen enemies!
                 actor.Ice.Visible = e.Frozen > 0;
                 if (e.Frozen > 0)
