@@ -379,6 +379,7 @@ public partial class SplatScene : Node3D
             material.SetShaderParameter("deep", new Color("040914"));
             material.SetShaderParameter("shoal", new Color("102846"));
             material.SetShaderParameter("sheen", new Color("478cb5"));
+            material.SetShaderParameter("shallows", new Color("143c66"));
         }
         root.AddChild(new MeshInstance3D {
             Mesh = new PlaneMesh { Size = size }, MaterialOverride = material, Position = at,

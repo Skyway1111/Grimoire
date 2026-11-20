@@ -4,6 +4,7 @@ render_mode unshaded, cull_disabled, fog_disabled;
 uniform vec4 deep : source_color = vec4(0.014, 0.025, 0.058, 1.0);
 uniform vec4 shoal : source_color = vec4(0.036, 0.145, 0.185, 1.0);
 uniform vec4 sheen : source_color = vec4(0.24, 0.56, 0.62, 1.0);
+uniform vec4 shallows : source_color = vec4(0.03, 0.30, 0.33, 1.0);
 uniform sampler2D land : source_color, filter_linear, repeat_disable;
 uniform vec4 land_bounds;
 uniform vec2 focal = vec2(11.0, 7.0);
@@ -51,16 +52,21 @@ void fragment() {
 	float bands = clamp(0.08 + 0.44 * pool + 0.34 * n + 0.22 * mist, 0.0, 1.0);
 	vec3 color = mix(deep.rgb, shoal.rgb, floor(bands * 12.0) / 12.0);
 
-	// Shoreline foam ring where island masonry & cliffs meet the water
+	// Shallows banding out from the banks, then a broken foam line where stone meets water.
 	vec2 shore_uv = (p - land_bounds.xy) / land_bounds.zw;
 	if (all(greaterThanEqual(shore_uv, vec2(0.0))) && all(lessThanEqual(shore_uv, vec2(1.0)))) {
-		vec2 px_off = vec2(0.28) / land_bounds.zw;
 		float h0 = texture(land, shore_uv).a;
-		float h1 = max(max(texture(land, shore_uv + vec2(px_off.x, 0.0)).a, texture(land, shore_uv - vec2(px_off.x, 0.0)).a),
-			max(texture(land, shore_uv + vec2(0.0, px_off.y)).a, texture(land, shore_uv - vec2(0.0, px_off.y)).a));
-		float foam = smoothstep(0.06, 0.26, h1) * (1.0 - smoothstep(0.04, 0.15, h0));
-		float foam_wave = smoothstep(0.35, 0.85, sin(bend * 9.0 + time * 4.5));
-		color = mix(color, sheen.rgb * 1.05, foam * (0.24 + 0.28 * foam_wave));
+		float reach[3] = float[3](0.0, 0.0, 0.0);
+		for (int i = 0; i < 8; i++) {
+			vec2 dir8 = vec2(cos(float(i) * 0.7854), sin(float(i) * 0.7854));
+			for (int k = 0; k < 3; k++)
+				reach[k] = max(reach[k], texture(land, shore_uv + dir8 * (0.26 + 0.52 * float(k) + 0.1 * bend) / land_bounds.zw).a);
+		}
+		float wet = 1.0 - smoothstep(0.04, 0.15, h0);
+		float shallow = (step(0.12, reach[0]) + step(0.12, reach[1]) + step(0.12, reach[2])) / 3.0;
+		color = mix(color, shallows.rgb, shallow * shallow * 0.8 * wet);
+		float foam_wave = step(0.45, sin(bend * 9.0 + bend2 * 5.0 + time * 4.5) * 0.5 + 0.5);
+		color = mix(color, sheen.rgb * 1.25, step(0.12, reach[0]) * wet * (0.35 + 0.5 * foam_wave));
 	}
 
 	// Planar raymarched reflection of the sanctuary towers, arches, trees & statue

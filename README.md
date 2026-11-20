@@ -14,7 +14,7 @@ Drag with the right or middle mouse button to orbit the battlefield. Hold **Shif
 |---|---|
 | `sim/` | The game rules. Plain C#, no engine. Tuning and all game text in `Content.cs`, reactions in `World.cs`, levels in `Levels/*.json`. |
 | `sim.cli/` | Headless runner and design tools. |
-| `game/` | Godot front end. `SplatScene.cs` draws the battlefield and actors. `WorldView.cs` renders spells and surface effects in world space. |
+| `game/` | Godot front end. `SplatScene.cs` draws the battlefield and actors. `WorldView.cs` draws spells and tile states as splat particles. |
 | `art/` | Ink Studio sculptures and the asset baker. |
 | `solutions/` | Reference solutions, one per level. |
 
@@ -34,7 +34,9 @@ godot --path game -- --autoplay 1-1 "2:4,5;3:8,5;go:0,0"                 # drive
 
 ## Splat art
 
-The world renders on an art grid of about 540 rows, each art pixel a whole number of screen pixels, enlarged with nearest filtering. Every splat stores its material ramp and baked light. `gaussian.gdshader` moves that light along the ramp for night, lanterns, and spells, then picks the ramp color with an ordered dither. `ink_post.gdshader` draws one-pixel contours. Spells, motes, and moonlight share one additive, dithered batch (`SplatLight.cs`). Terrain is drawn in culled 4×4-tile chunks.
+The world renders on an art grid of about 1000 rows, each art pixel a whole number of screen pixels, enlarged with nearest filtering. Every splat stores its material ramp and baked light. `gaussian.gdshader` moves that light along the ramp for night, lanterns, and spells, then picks the ramp color with an ordered dither. `ink_post.gdshader` draws one-pixel contours. Terrain is drawn in culled 4×4-tile chunks.
+
+Everything that moves is splats too, rebuilt each frame in three `SplatLight` batches: `ink` (opaque, ramp-colored particles through the same shader as the world: spells, portals, tile states, motes), `light` (additive glow), and `shade` (multiplied shadow). Effect ramps live in `SplatLight.Ramps`.
 
 Sculptures live in `art/`: `terrain`, `landmarks`, `towers`, and `actors`, with shared ramps and the baker in `bake.cjs`. The game reads `game/splats/catalog.splat` at startup, so a re-bake needs no C# build. Exports must include `*.splat` as a non-resource file.
 
