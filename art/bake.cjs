@@ -1,5 +1,5 @@
 // Sculpts the game's Ink Studio models into game/splats/catalog.splat (or $INK_OUT).
-// Models live in terrain.cjs, landmarks.cjs, towers.cjs and actors.cjs; each receives the shared kit below.
+// Models live in terrain.cjs, flora.cjs, landmarks.cjs, towers.cjs and actors.cjs; each receives the shared kit below.
 const { writeFileSync } = require('node:fs');
 const { resolve, join } = require('node:path');
 const { gzipSync } = require('node:zlib');
@@ -184,7 +184,7 @@ function block(s, center, half, mat = slate, options = {}) {
 }
 
 const kit = { K, bake, block, material, metal, glow, TAU, upright, rotX, rotY, rotZ, mul3, arcPts, slate, darkStone, road, soil, moss, pine, canopy, vesperLeaf, bark, darkIron, silver, bronze, obsidian, gold, ghost, moon, ember, toxic, crimson, bone, blue, enamel, dark };
-for (const part of ['terrain', 'landmarks', 'towers', 'actors']) require(`./${part}.cjs`)(kit);
+for (const part of ['terrain', 'flora', 'landmarks', 'towers', 'actors']) require(`./${part}.cjs`)(kit);
 
 const header = [Buffer.from('INK2'), Buffer.from([ramps.length])];
 for (const { kind, list } of ramps) header.push(Buffer.from([list.length, kind, ...list.flatMap(h => [h >> 16, (h >> 8) & 255, h & 255])]));

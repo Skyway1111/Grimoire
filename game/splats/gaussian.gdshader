@@ -60,7 +60,7 @@ void vertex() {
 		} else {
 			vec3 n = normalize(transpose(mat3(VIEW_MATRIX)) * normal);
 			vec2 edge = (world.xz - u_island.xy) * u_island.zw;
-			float dark = smoothstep(0.8, 1.35, length(edge)) * 0.6 + (1.0 - smoothstep(-1.1, 0.0, world.y)) * 0.45;
+			float dark = smoothstep(0.85, 1.4, length(edge)) * 0.4 + (1.0 - smoothstep(-1.1, 0.0, world.y)) * 0.45;
 			float t = COLOR.g * u_night * (1.0 - dark);
 			if (kind == METAL) {
 				vec3 h = normalize(SUN + INV_VIEW_MATRIX[2].xyz);

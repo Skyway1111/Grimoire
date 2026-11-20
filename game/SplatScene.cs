@@ -354,6 +354,13 @@ public partial class SplatScene : Node3D
         water.SetShaderParameter("land_bounds", new Vector4(origin.X, origin.Y, width, depth));
     }
 
+    // Scatter pools; repeats weight the draw.
+    static readonly string[] Meadow = ["grass0", "grass0", "grass1", "grass1", "flowers0", "flowers0", "flowers1", "flowers1", "flowers2", "bush0", "bush1",
+        "mushroom0", "mushroom1", "fern1", "pebbles", "boulder0", "boulder1", "stump", "reeds", "foxfire"];
+    static readonly string[] Shoreline = ["cattail", "cattail", "iris", "iris", "reeds", "pebbles", "boulder0", "boulder1", "flowers2", "grass0"];
+    static readonly string[] Ruins = ["fern0", "fern1", "mushroom2", "flowers2", "masonry", "foxfire", "grass1", "boulder2", "pebbles"];
+    static readonly string[] Undergrowth = ["fern0", "fern1", "mushroom0", "mushroom1", "log", "stump", "grass1", "bush0"];
+
     static Camera3D Camera(Node3D root, Vector3 at, Vector3 eye, float height, bool horizontal = false)
     {
         var cam = new Camera3D { Projection = Camera3D.ProjectionType.Orthogonal, Size = height, Near = 0.05f, Far = 85, Current = true };
@@ -552,7 +559,7 @@ public partial class SplatScene : Node3D
                 var p = Center(x, y);
                 var ink = Chunk(x, y);
                 float distance = new Vector2((x + 0.5f) / lv.W - 0.50f, (y + 0.5f) / lv.H - 0.56f).Length();
-                float moody = 1.04f - 0.46f * distance + (Roll() - 0.5f) * 0.08f;
+                float moody = 1.04f - 0.32f * distance + (Roll() - 0.5f) * 0.08f;
                 int variant = random.Next(5);
                 float yaw = (Roll() - 0.5f) * 0.8f;
                 bool lane = Road(x, y);
@@ -581,6 +588,19 @@ public partial class SplatScene : Node3D
                 if (At(x, y - 1) == 'w') Stamp(ink, "shore", p + new Vector3(0, 0, -0.46f), 1, Mathf.Pi, 0.82f);
                 if (At(x - 1, y) == 'w') Stamp(ink, "shore", p + new Vector3(-0.49f, 0, 0), 1, -Mathf.Pi / 2, 0.85f);
                 if (At(x + 1, y) == 'w') Stamp(ink, "shore", p + new Vector3(0.49f, 0, 0), 1, Mathf.Pi / 2, 0.78f);
+                void Scatter(string[] pool, int count)
+                {
+                    for (int i = 0; i < count; i++)
+                    {
+                        string key = pool[random.Next(pool.Length)];
+                        Stamp(ink, key, p + new Vector3((Roll() - 0.5f) * 0.8f, -0.08f, (Roll() - 0.5f) * 0.8f),
+                            0.75f + 0.45f * Roll(), Roll() * Mathf.Tau, moody * 1.1f);
+                    }
+                }
+                bool Beside(string kinds) => Enumerable.Range(0, 9).Any(n => kinds.Contains(At(x + n % 3 - 1, y + n / 3 - 1)));
+                if (tile is '#' or 'I' or 'R' or 'H')
+                    Scatter(Beside("w") ? Shoreline : Beside("IRH") ? Ruins : Meadow, tile == '#' ? 2 + random.Next(3) : 2);
+                else if (lane && Lane(x, y) == null && Roll() < 0.06f) Scatter(["pebbles"], 1);
                 switch (tile)
                 {
                     case 'o':
@@ -614,6 +634,7 @@ public partial class SplatScene : Node3D
                             string species = nearLane && variant < 3 ? "cypress" : variant == 4 && Roll() < 0.6f ? "vesper" : variant == 3 && Roll() < 0.4f ? "emberleaf" : variant < 3 ? "alder" : "spiretree";
                             Stamp(ink, species, p + offset, treeSize, yaw * 6, moody);
                         }
+                        Scatter(Undergrowth, 1);
                         break;
                     case 'G':
                     case 'S':
@@ -624,16 +645,11 @@ public partial class SplatScene : Node3D
                         Portal(stage, iris, 1.02f * size, gateYaw, tile == 'G' ? Ramp.Astral : Ramp.Rift, tile == 'G' ? 0.28f : -0.35f);
                         break;
                     case '#':
-                        if (Lane(x, y) is { } side && (x * 7 + y * 5) % 5 == 0)
+                        if (Lane(x, y) is { } side && (x * 3 + y * 5) % 7 == 0)
                         {
                             var at = p + side * 0.34f + new Vector3(0, -0.06f, 0);
                             Stamp(ink, "lantern", at, 0.82f, yaw, moody);
                             lamps.Add(at + Vector3.Up * 0.8f);
-                        }
-                        else if (Roll() < 0.58f)
-                        {
-                            var at = p + new Vector3((Roll() - 0.5f) * 0.34f, -0.08f, (Roll() - 0.5f) * 0.32f);
-                            Stamp(ink, variant == 0 ? "masonry" : variant < 3 ? "foxfire" : "reeds", at, 0.53f + 0.37f * Roll(), yaw, moody);
                         }
                         break;
                 }

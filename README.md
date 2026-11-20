@@ -38,7 +38,7 @@ The world renders on an art grid of about 1000 rows, each art pixel a whole numb
 
 Everything that moves is splats too, rebuilt each frame in three `SplatLight` batches: `ink` (opaque, ramp-colored particles through the same shader as the world: spells, portals, tile states, motes), `light` (additive glow), and `shade` (multiplied shadow). Effect ramps live in `SplatLight.Ramps`.
 
-Sculptures live in `art/`: `terrain`, `landmarks`, `towers`, and `actors`, with shared ramps and the baker in `bake.cjs`. The game reads `game/splats/catalog.splat` at startup, so a re-bake needs no C# build. Exports must include `*.splat` as a non-resource file.
+Sculptures live in `art/`: `terrain`, `flora`, `landmarks`, `towers`, and `actors`, with shared ramps and the baker in `bake.cjs`. The game reads `game/splats/catalog.splat` at startup, so a re-bake needs no C# build. Exports must include `*.splat` as a non-resource file.
 
 ```sh
 git clone https://github.com/siliconjungle/shapeshift-labs-ink-studio.git .ink-studio

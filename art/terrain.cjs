@@ -1,4 +1,4 @@
-// Ground tiles, flora, trees and small props.
+// Ground tiles.
 module.exports = ({ material, glow, bake, block, TAU, upright, slate, darkStone, road, soil, moss, pine, canopy, vesperLeaf, bark, darkIron, silver, bronze, obsidian, gold, ghost, moon, ember, bone, blue, enamel, dark }) => {
 // Causeway flagstones, grassy banks, cliff skirts sinking into the marsh.
 const flag  = material(0x11151f, 0x1c2230, 0x283041, 0x363f53, 0x475268, 0x5c677d);
@@ -69,94 +69,6 @@ bake('shore', 0.05, (s, b) => {
     const x = b.R() - 0.5;
     s.tube([[x, -0.1, 0.08], [x + 0.02, -0.22 - b.R() * 0.14, 0.15]], 0.016, 0.006, lichen, { res: 0.026 });
   }
-});
-
-bake('reeds', 0.034, (s, b) => {
-  for (let i = 0; i < 16; i++) {
-    const a = b.R() * TAU, r = 0.06 + b.R() * 0.28;
-    const x = r * Math.cos(a), z = r * Math.sin(a), h = 0.15 + b.R() * 0.42;
-    s.tube([[x * 0.35, -0.02, z * 0.35], [x * 0.9, h * 0.72, z * 0.9], [x * 1.28, h, z * 1.28]], 0.020, 0.005, i % 3 ? turf : blue);
-    if (i % 5 === 0) s.ball([x * 1.22, h * 0.95, z * 1.22], [0.024, 0.055, 0.022], amber);
-  }
-});
-
-bake('lilies', 0.04, (s, b) => {
-  for (let i = 0; i < 7; i++) {
-    const x = (b.R() - 0.5) * 0.82, z = (b.R() - 0.5) * 0.76, r = 0.06 + b.R() * 0.085;
-    s.ball([x, 0.008, z], [r, 0.014, r * 0.85], i % 2 ? turf : pine);
-    if (i === 3) {
-      for (let j = 0; j < 5; j++) {
-        const a = j * TAU / 5;
-        s.ball([x + Math.cos(a) * 0.035, 0.036, z + Math.sin(a) * 0.035], [0.026, 0.014, 0.026], petal);
-      }
-      s.ball([x, 0.05, z], 0.016, gold);
-    }
-  }
-});
-
-// ============================================================================
-// TREES & BIOME FLORA: Crisp layered dark-fantasy pixel foliage (no marshmallow blobs!)
-// ============================================================================
-function cypress(s, b, height, spread) {
-  s.tube([[0, -0.10, 0], [0.02, height * 0.96, 0]], 0.095, 0.010, bark);
-  for (let tier = 0; tier < 6; tier++) {
-    const y = height * (0.14 + tier * 0.142), r = spread * (0.56 - 0.082 * tier);
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8 + tier * 0.37) * TAU;
-      const x = r * Math.cos(a), z = r * Math.sin(a);
-      const droop = 0.06 + b.R() * 0.09;
-      s.tube([[x * 0.14, y + 0.22, z * 0.14], [x * 0.72, y + 0.05, z * 0.72], [x * 1.18, y - droop, z * 1.18]],
-        r * 0.22, 0.014, (i + tier) % 3 === 0 ? moss : pine);
-    }
-    s.lathe([0, y - 0.02, 0], height * (0.31 - 0.02 * tier), [r * 0.86, r * 0.45, 0.012], pine, { bump: [0.04, 18] });
-  }
-}
-bake('cypress', 0.072, (s, b) => cypress(s, b, 1.85, 1.02));
-bake('spiretree', 0.074, (s, b) => cypress(s, b, 2.55, 0.86));
-
-const emberLeaf = material(0x170a0c, 0x34130f, 0x5e2312, 0x8c3816, 0xb85a1e, 0xdf8a34);
-for (const kind of ['alder', 'vesper', 'emberleaf']) {
-  const vesper = kind === 'vesper';
-  bake(kind, 0.068, (s, b) => {
-    const tree = s.tree(0, -0.08, 0, {
-      h: vesper ? 2.15 : 1.98, r: 0.115, lean: [0.16, -0.09], nb: 7, spread: 1.15, roots: 5,
-      bark: vesper ? darkStone : bark,
-      leaf: vesper ? vesperLeaf : kind === 'emberleaf' ? emberLeaf : canopy,
-      leaves: 2300,
-      ls: 0.125, // Crisp painterly leaves instead of giant cotton-balls!
-    });
-    if (kind !== 'emberleaf') for (const [x, y, z] of tree.tips.filter((_, i) => i % 2 === 0)) {
-      const length = 0.2 + b.R() * 0.4;
-      s.tube([[x, y, z], [x + 0.03, y - length, z]], 0.01, 0.005, vesper ? blue : moss, { res: 0.026 });
-      s.ball([x + 0.03, y - length, z], [0.022, 0.03, 0.022], vesper ? ghost : moon, { res: 0.02 });
-    }
-  });
-}
-
-bake('foxfire', 0.026, (s, b) => {
-  for (let i = 0; i < 7; i++) {
-    const x = (b.R() - 0.5) * 0.6, z = (b.R() - 0.5) * 0.5, h = 0.05 + b.R() * 0.14;
-    s.tube([[x, -0.05, z], [x + 0.02, h, z]], 0.016, 0.01, bone);
-    s.ball([x + 0.02, h, z], [0.03 + h * 0.18, 0.02 + h * 0.06, 0.03 + h * 0.18], i % 3 === 0 ? moon : ghost);
-  }
-});
-
-bake('masonry', 0.095, (s, b) => {
-  for (let row = 0; row < 3; row++) for (let i = 0; i < 3 - row; i++) {
-    const x = (i - 1 + row * 0.36) * 0.29, y = 0.09 + row * 0.19;
-    block(s, [x, y, b.R() * 0.15 - 0.075], [0.14, 0.092, 0.23], i % 2 ? slate : road);
-  }
-  s.ball([0.26, 0.13, 0.12], [0.24, 0.14, 0.20], moss);
-});
-
-bake('lantern', 0.040, s => {
-  s.lathe([0, 0, 0], 0.12, [0.19, 0.13], darkStone);
-  s.lathe([0, 0.12, 0], 0.66, [0.072, 0.052], darkIron);
-  s.lathe([0, 0.78, 0], 0.07, [0.14, 0.15], bronze);
-  for (const x of [-0.09, 0.09]) for (const z of [-0.09, 0.09])
-    s.tube([[x, 0.82, z], [x * 0.76, 1.10, z * 0.76]], 0.018, 0.016, darkIron);
-  s.ball([0, 0.96, 0], [0.055, 0.115, 0.055], ember, { res: 0.022 });
-  s.lathe([0, 1.10, 0], 0.14, [0.16, 0.015], darkIron);
 });
 
 };
