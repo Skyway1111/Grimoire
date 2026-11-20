@@ -1,12 +1,21 @@
 # Grimoire
 
-Alchemy-engineering tower defense. Design: [GDD.md](GDD.md).
+Combine spells and defend four maps in the Drowned Vale. [Game design](GDD.md)
+
+Open `game/project.godot` in Godot 4.7.2 .NET and press **F5**. The game opens maximized.
+
+Use **1–0** to choose a school and click a glowing pad to raise a pedestal. Choose another school and click the pedestal to infuse it. A matching school unlocks Mastery. Click a pedestal to inspect its slots or right-click to sell it.
+
+Press **Space** to begin, **R** to rewind, **P** to pause, **F** to cycle speed, and **G** to open the Grimoire.
+
+Drag with the right or middle mouse button to orbit the battlefield. Hold **Shift** while dragging to pan. Scroll to zoom toward the pointer. Press **Home** to frame the whole island.
 
 | Dir | What |
 |---|---|
 | `sim/` | The game rules. Plain C#, no engine. Tuning and all game text in `Content.cs`, reactions in `World.cs`, levels in `Levels/*.json`. |
 | `sim.cli/` | Headless runner and design tools. |
-| `game/` | Godot 4.7 (.NET) front end. Draws the sim; owns no rules. Every sprite, icon, and sound is generated in code at startup (`Art.cs`, `Scenery.cs`, `Sprites.cs`, `Sfx.cs`); the only assets are the OFL fonts in `fonts/`. |
+| `game/` | Godot front end. `SplatScene.cs` draws the battlefield and actors. `WorldView.cs` renders spells and surface effects in world space. |
+| `art/` | Ink Studio sculptures and the asset baker. |
 | `solutions/` | Reference solutions, one per level. |
 
 ```sh
@@ -15,12 +24,27 @@ dotnet run --project sim.cli -c Release -- run 1-4 solutions/1-4.json    # lab r
 dotnet run --project sim.cli -c Release -- sweep 1-4 20000               # random boards -> histograms, socket lift
 godot --path game                                                        # play (or open game/project.godot, F5)
 godot --path game -- --replay 1-3 solutions/1-3.json                     # watch a solution
-godot --path game -- --showcase 1-4 solutions/1-4.json 9 20              # drop into wave 9, 20 s in
+godot --path game -- --showcase 1-4 solutions/1-4.json 9 20 8,5          # view the Causeway mid-battle
 godot --path game -- --autoplay 1-1 "2:4,5;3:8,5;go:0,0"                 # drive real input: hotkey + click per step, go = Space
 ```
 
 **Determinism is the contract.** Integer math, fixed iteration order, no RNG: a (level, wave, board, lives) always plays out identically. Waves reset world state, so Retry needs no snapshots and a solution file is just its boards. The game replays every solved level headless and shows `DESYNC` if the two ever disagree.
 
-**Playing.** `1`–`0` pick a school; click a glowing pad to raise a pedestal, click a pedestal with another school to infuse it (the same school again unlocks its Mastery). Click a pedestal to inspect it and edit its slots, including the two supports. Right-click or `Delete` sells for a full refund. `Space` begins a wave, `R` rewinds it, `P` pauses, `F` cycles 1×/2×/4×, `G` opens the Grimoire.
-
 **Map glyphs.** `.` path, `o` pad, `~` spring, `S` spawn, `G` goal. Decoration (Rock to the sim): `#` ground, `T` forest, `w` water, `R` ruin, `I` pillar, `H` statue.
+
+## Splat art
+
+The world renders on an art grid of about 540 rows, each art pixel a whole number of screen pixels, enlarged with nearest filtering. Every splat stores its material ramp and baked light. `gaussian.gdshader` moves that light along the ramp for night, lanterns, and spells, then picks the ramp color with an ordered dither. `ink_post.gdshader` draws one-pixel contours. Spells, motes, and moonlight share one additive, dithered batch (`SplatLight.cs`). Terrain is drawn in culled 4×4-tile chunks.
+
+Sculptures live in `art/`: `terrain`, `landmarks`, `towers`, and `actors`, with shared ramps and the baker in `bake.cjs`. The game reads `game/splats/catalog.splat` at startup, so a re-bake needs no C# build. Exports must include `*.splat` as a non-resource file.
+
+```sh
+git clone https://github.com/siliconjungle/shapeshift-labs-ink-studio.git .ink-studio
+git -C .ink-studio checkout 433ab1d37723291fea531e1feccda6d7b56b736a
+node art/bake.cjs                                      # INK_OUT=<file> writes elsewhere
+godot --path game -- --gallery hollow,king 0.3 0.35    # keys in a row under game light; yaw, pitch[, span]
+godot --path game -- --catalog <file> ...              # play with another catalog
+godot --path game -- ... --shot out.png 5              # any mode: save the window after 5 s, print frame and GPU time
+```
+
+Gallery keys are bake names, school names (a tinted crest), or `tower_<school>`.

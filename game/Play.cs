@@ -16,7 +16,10 @@ public partial class Play : Control
     Solution solution = new();
     readonly List<WaveResult> results = [];
     World? world;
-    int wave, speed = 1, selected = -1, scale = 4;
+    int wave, speed = 1, selected = -1;
+    MouseButton dragButton;
+    Vector2 dragStart;
+    bool dragged;
     bool paused, done;
     double acc;
     School? brush;
@@ -24,7 +27,6 @@ public partial class Play : Control
     Solution? replay;
 
     WorldView view = null!;
-    SubViewportContainer holder = null!;
     Control map = null!, overlay = null!, top = null!, bottom = null!;
     Modal modal = null!;
     Frame mapFrame = null!, inspector = null!;
@@ -52,14 +54,9 @@ public partial class Play : Control
         mapFrame = new Frame { Fill = new Color("070b12"), MouseFilter = MouseFilterEnum.Ignore };
         AddChild(mapFrame);
         AddChild(map);
-        holder = new SubViewportContainer { Stretch = true, TextureFilter = TextureFilterEnum.Nearest, MouseFilter = MouseFilterEnum.Ignore };
-        map.AddChild(holder);
-        var vp = new SubViewport { Snap2DTransformsToPixel = true, Snap2DVerticesToPixel = true, CanvasItemDefaultTextureFilter = Viewport.DefaultCanvasItemTextureFilter.Nearest, UseHdr2D = true, OwnWorld3D = true };
-        holder.AddChild(vp);
-        vp.AddChild(new WorldEnvironment { Environment = new Godot.Environment { BackgroundMode = Godot.Environment.BGMode.Canvas, GlowEnabled = true, GlowIntensity = 0.8f, GlowBloom = 0.04f, GlowHdrThreshold = 1.0f, GlowBlendMode = Godot.Environment.GlowBlendModeEnum.Additive } });
-        view = new WorldView();
-        vp.AddChild(view);
-        overlay = new Control { MouseFilter = MouseFilterEnum.Ignore };
+        map.ClipContents = true;
+        SplatScene.Mount(map, view = new WorldView { Name = "WorldView" });
+        overlay = new Control { MouseFilter = MouseFilterEnum.Ignore, ClipContents = true };
         overlay.Draw += DrawOverlay;
         map.AddChild(overlay);
 
@@ -87,6 +84,7 @@ public partial class Play : Control
         view.Load(level);
         board = new Board(); solution = new Solution(); results.Clear();
         wave = 0; world = null; done = false; selected = -1; brush = null; tool = Tool.None; paused = false;
+        lastResult = null; acc = 0; view.Hover = -1;
         replay = replaySolution;
         if (replay != null) { board = replay.For(0).Clone(); BeginOrRetry(); }
         banner = ($"{Roman(1)} · {level.Name}", level.Hint ?? "", clock);
@@ -94,7 +92,7 @@ public partial class Play : Control
         Layout();
     }
 
-    static string Roman(int n) => n switch { 1 => "I", 2 => "II", 3 => "III", 4 => "IV", 5 => "V", _ => n.ToString() };
+    internal static string Roman(int n) => n switch { 1 => "I", 2 => "II", 3 => "III", 4 => "IV", 5 => "V", _ => n.ToString() };
     string Chapter => $"Act I · {level.Name}";
 
     // ---------- layout ----------
@@ -112,13 +110,9 @@ public partial class Play : Control
         insBody.Position = new Vector2(22, 22);
         insBody.Size = new Vector2(InsBodyW, 0);
         var area = new Rect2(Pad, TopH + Pad, s.X - InsW - 3 * Pad, s.Y - TopH - BottomH - 2 * Pad);
-        int artW = level.W * WorldView.T, artH = level.H * WorldView.T;
-        scale = Math.Max(1, (int)Math.Min((area.Size.X - 16) / artW, (area.Size.Y - 16) / artH));
-        var size = new Vector2(artW, artH) * scale;
-        mapOrigin = (area.Position + (area.Size - size) / 2).Floor();
+        var size = (area.Size - Vector2.One * 12).Floor();
+        mapOrigin = area.Position + Vector2.One * 6;
         map.Position = mapOrigin; map.Size = size;
-        holder.StretchShrink = scale;
-        holder.Position = Vector2.Zero; holder.Size = size;
         overlay.Size = size;
         mapFrame.Position = mapOrigin - Vector2.One * 8; mapFrame.Size = size + Vector2.One * 16;
         LayoutTopButtons();
@@ -184,6 +178,11 @@ public partial class Play : Control
         c.DrawRect(new Rect2(0, 0, w, TopH), new Color("0b111e"));
         c.DrawLine(new Vector2(0, TopH - 1), new Vector2(w, TopH - 1), Ui.GoldDim, 1);
         c.DrawLine(new Vector2(0, TopH - 4), new Vector2(w, TopH - 4), Ui.GoldDim with { A = 0.3f }, 1);
+        if (world is { Total: > 0 } active)
+        {
+            float progress = (active.Spawned - active.Enemies.Count) / (float)active.Total;
+            c.DrawLine(new Vector2(0, TopH - 2), new Vector2(w * progress, TopH - 2), Ui.GoldBright with { A = 0.8f }, 2);
+        }
         Sigil(c, new Vector2(52, TopH / 2f), 25, clock);
         c.DrawString(Ui.Cinzel, new Vector2(90, 33), "PROJECT", HorizontalAlignment.Left, -1, 16, Ui.TextDim);
         c.DrawString(Ui.CinzelBold, new Vector2(88, 60), "GRIMOIRE", HorizontalAlignment.Left, -1, 27, Ui.Text);
@@ -207,7 +206,7 @@ public partial class Play : Control
         right -= gw + 66; Divider(c, right);
 
         var title = Chapter.ToUpperInvariant();
-        float mid = (300 + right) / 2, tw = Ui.Cinzel.GetStringSize(title, HorizontalAlignment.Left, -1, 21).X + 8 * title.Length * 0;
+        float mid = (300 + right) / 2, tw = Ui.Cinzel.GetStringSize(title, HorizontalAlignment.Left, -1, 21).X;
         c.DrawString(Ui.Cinzel, new Vector2(mid - tw / 2, 46), title, HorizontalAlignment.Left, -1, 21, Ui.Text);
         Ui.Star(c, new Vector2(mid - tw / 2 - 30, 39), 6, Ui.Gold);
         Ui.Star(c, new Vector2(mid + tw / 2 + 30, 39), 6, Ui.Gold);
@@ -279,6 +278,7 @@ public partial class Play : Control
         Ui.Pixel(t, Ui.Icon24[s], new Rect2(ic - new Vector2(36, 36), new Vector2(72, 72)), Gold < s.Def().Cost + (selected >= 0 ? 0 : Content.PedestalCost) && !sel ? new Color(0.6f, 0.6f, 0.6f) : Colors.White);
         var name = s.Def().Name.ToUpperInvariant();
         t.DrawString(Ui.Cinzel, new Vector2(0, 98 - lift), name, HorizontalAlignment.Center, t.Size.X, 19, sel ? Ui.GoldBright : Ui.Text.Lerp(Ui.GoldBright, t.Hot));
+        t.DrawString(Ui.Cinzel, new Vector2(11, 18), (((int)s + 1) % 10).ToString(), fontSize: 13, modulate: Ui.TextDim with { A = 0.72f });
         if (t.Hot > 0.05f) t.DrawString(Ui.Cinzel, new Vector2(0, 16), $"{s.Def().Cost}", HorizontalAlignment.Right, t.Size.X - 14, 14, Ui.Gold with { A = t.Hot });
         if (sel)
         {
@@ -316,12 +316,50 @@ public partial class Play : Control
     {
         if (e is not InputEventMouse me) return;
         var local = me.Position;
-        int x = (int)(local.X / (WorldView.T * scale)), y = (int)(local.Y / (WorldView.T * scale));
-        int t = x >= 0 && y >= 0 && x < level.W && y < level.H ? y * level.W + x : -1;
+        if (e is InputEventMouseButton { Pressed: true } press)
+        {
+            if (press.ButtonIndex is MouseButton.WheelUp or MouseButton.WheelDown)
+            {
+                view.ZoomAt(local, Mathf.Pow(0.85f, (press.ButtonIndex == MouseButton.WheelUp ? 1 : -1) * press.Factor));
+                view.Hover = view.Pick(local, tool == Tool.None, board);
+                map.AcceptEvent();
+                return;
+            }
+            if (press.ButtonIndex is MouseButton.Middle or MouseButton.Right
+                || (press.ButtonIndex == MouseButton.Left && brush == null && tool == Tool.None))
+            {
+                dragStart = local; dragButton = press.ButtonIndex; dragged = false;
+                map.AcceptEvent();
+                return;
+            }
+        }
+        if (e is InputEventMouseMotion motion && dragButton != MouseButton.None)
+        {
+            if (dragged || local.DistanceSquaredTo(dragStart) >= 25)
+            {
+                var delta = dragged ? motion.Relative : local - dragStart;
+                if (motion.ShiftPressed) view.Pan(local - delta, local);
+                else view.Orbit(delta);
+                dragged = true; view.Hover = -1;
+            }
+            map.AcceptEvent();
+            return;
+        }
+        bool sell = false, clickLeft = false;
+        if (e is InputEventMouseButton { Pressed: false } release && release.ButtonIndex == dragButton)
+        {
+            bool inside = new Rect2(Vector2.Zero, map.Size).HasPoint(local);
+            sell = !dragged && dragButton == MouseButton.Right && inside;
+            clickLeft = !dragged && dragButton == MouseButton.Left && inside;
+            dragButton = MouseButton.None;
+            dragged = false;
+            if (!sell && !clickLeft) { map.AcceptEvent(); return; }
+        }
+        int t = view.Pick(local, tool == Tool.None, board);
         if (e is InputEventMouseMotion) { view.Hover = t; return; }
-        if (e is not InputEventMouseButton { Pressed: true } mb || t < 0) return;
+        if (t < 0 || !sell && !clickLeft && e is not InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left }) return;
         map.AcceptEvent();
-        if (mb.ButtonIndex == MouseButton.Right)
+        if (sell)
         {
             if (!Prep) { if (board.Pedestals.ContainsKey(t)) Toast("Retry the wave (R) to change the board"); return; }
             if (board.Pedestals.Remove(t)) { Sfx.Play("remove", -4); if (selected == t) selected = -1; }
@@ -330,7 +368,6 @@ public partial class Play : Control
             inspectorKey = "";
             return;
         }
-        if (mb.ButtonIndex != MouseButton.Left) return;
         if (level.Map[t] == Terrain.Pad)
         {
             if (brush is { } b && Prep)
@@ -390,6 +427,9 @@ public partial class Play : Control
         if (modal.Visible) { if (k.Keycode == Key.G && modalKind == "grimoire") CloseModal(); return; }
         switch (k.Keycode)
         {
+            case Key.Home: view.ResetCamera(); view.Hover = -1; break;
+            case Key.Q: view.Orbit(new Vector2(-42, 0)); break;
+            case Key.E: view.Orbit(new Vector2(42, 0)); break;
             case >= Key.Key0 and <= Key.Key9:
                 int i = ((int)(k.Keycode - Key.Key0) + 9) % 10;
                 SetBrush(brush == (School)i ? null : (School)i);
@@ -448,7 +488,7 @@ public partial class Play : Control
                 acc -= step;
                 world.Step();
                 Discover(world.Fx);
-                view.Absorb(world.Fx);
+                view.Absorb(world);
                 if (world.Done) Finish();
             }
         }
@@ -458,7 +498,6 @@ public partial class Play : Control
         view.Speed = paused || modal.Visible ? 0 : speed;
         view.Brush = brush;
         view.Selected = selected;
-        view.Tool = tool;
         toasts.RemoveAll(t => clock - t.Born > 2.6f);
         RefreshInspector();
         top.QueueRedraw(); bottom.QueueRedraw(); overlay.QueueRedraw();
@@ -696,14 +735,16 @@ public partial class Play : Control
     void InspectLevel()
     {
         Heading(level.Name.ToUpperInvariant(), 28);
-        Add(Ui.Label($"ACT I · LEVEL {level.Id[2..]}", 14, Ui.TextDim, Ui.Cinzel, HorizontalAlignment.Center));
+        string chapter = level.Id.StartsWith("1-") ? level.Id[2..] : level.Id;
+        Add(Ui.Label($"ACT I · LEVEL {chapter}", 14, Ui.TextDim, Ui.Cinzel, HorizontalAlignment.Center));
         RuleRow();
         if (level.Hint != null) Para(level.Hint, 21);
         RuleRow();
         Add(Ui.Label($"WAVE {Math.Min(wave + 1, level.Waves.Length)} APPROACHES", 15, Ui.Gold, Ui.CinzelBold));
         if (wave < level.Waves.Length) EnemyRows(level.Waves[wave].Groups.GroupBy(g => g.Enemy).Select(g => (g.Key, g.Sum(x => x.Count))));
         RuleRow();
-        Para($"[color=#{Ui.Hex(Ui.TextDim)}]Choose a school below (1–0), then click a glowing pad. Click a pedestal to inspect it; infuse it by clicking with another school. Space begins the wave.[/color]", 18);
+        Para($"[color=#{Ui.Hex(Ui.TextDim)}]Choose a school (1–0), then click a glowing pad. Pick a second school and click the pedestal to infuse it. Press Space to begin the wave.[/color]", 20);
+        Para("Drag to orbit in 3D (Q/E to turn). Scroll to zoom. Shift-drag to pan. Home restores the view.", 17);
     }
 
     void EnemyRows(IEnumerable<(EnemyDef Def, int Count)> rows)
@@ -911,11 +952,48 @@ public partial class Play : Control
     void Toast(string text) => toasts.Add((text, clock, Ui.GoldBright));
     void Banner(string big, string small) => banner = (big, small, clock);
 
-    Vector2 Screen(Vector2 art) => art * scale;
+    readonly HashSet<Vector2I> badgeCells = [];
+    void EnemyLabels(Control o)
+    {
+        if (world == null) return;
+        badgeCells.Clear();
+        foreach (var e in world.Enemies)
+        {
+            var p = view.Project(SplatScene.EnemyAt(e, view.Alpha) + Vector3.Up * SplatScene.EnemyHeight(e, view.GameClock));
+            if (!new Rect2(Vector2.Zero, o.Size).HasPoint(p)) continue;
+            if (e.Hp < e.Def.Hp)
+            {
+                float width = e.Def.Hp >= 1000 ? 34 : e.Def.Mass > 1 ? 23 : 16;
+                var bar = new Rect2(p.X - width / 2, p.Y - 5, width, 2.4f);
+                o.DrawRect(bar.Grow(1), new Color("151422"));
+                o.DrawRect(bar, new Color("65343e"));
+                o.DrawRect(bar with { Size = new Vector2(width * e.Hp / e.Def.Hp, bar.Size.Y) }, new Color("ed9d97"));
+            }
+            School? status = e.Frozen > 0 || e.Chill > 0 ? School.Frost : e.Burning > 0 ? School.Flame :
+                e.Soaked > 0 && !e.Def.Tidebearer ? School.Tide : e.Blighted > 0 ? School.Blight :
+                e.Dilated > 0 ? School.Time : e.Bond != 0 ? School.Link : e.Ironclad > 0 ? School.Iron : e.Charged > 0 ? School.Storm : null;
+            if (status is { } school && badgeCells.Add((Vector2I)(p / 16f).Floor()))
+                o.DrawTextureRect(Ui.Icon16[school], new Rect2(p - new Vector2(6, 20), Vector2.One * 12), false);
+        }
+    }
 
     void DrawOverlay()
     {
         var o = overlay;
+        EnemyLabels(o);
+        if (world?.Enemies.FirstOrDefault(e => e.Def.Key == "king") is { } king)
+        {
+            var center = new Vector2(o.Size.X * 0.5f, o.Size.Y - 44);
+            var boss = new Rect2(center - new Vector2(221, 31), new Vector2(442, 55));
+            o.DrawRect(boss, new Color("081320e8"));
+            o.DrawRect(boss, Ui.GoldDim, false, 1);
+            o.DrawString(Ui.CinzelBold, new Vector2(boss.Position.X, center.Y - 6), king.Def.Name,
+                HorizontalAlignment.Center, boss.Size.X, 21, Ui.Text);
+            var track = new Rect2(center.X - 196, center.Y + 6, 392, 4);
+            o.DrawRect(track, new Color("4b2632"));
+            o.DrawRect(track with { Size = new Vector2(track.Size.X * king.Hp / king.Def.Hp, 4) },
+                king.Ward == 0 ? new Color("c893ff") : new Color("d98572"));
+        }
         // Reaction callouts, like the Grimoire's margin notes.
         var boxes = new List<Rect2>();
         foreach (var (r, at, born) in view.Callouts.OrderBy(c => c.Born).TakeLast(4))
@@ -924,12 +1002,14 @@ public partial class Play : Control
             var def = r.Def();
             var parts = Recipe(def);
             float size = 17, w = Ui.Cinzel.GetStringSize(def.Name.ToUpperInvariant() + " · ", HorizontalAlignment.Left, -1, (int)size).X + parts.Sum(p => Ui.Cinzel.GetStringSize(p.Text, HorizontalAlignment.Left, -1, (int)size).X) + 56;
-            var p0 = Screen(at) + new Vector2(0, -16 * scale);
+            var point = view.Project(at);
+            if (!new Rect2(Vector2.Zero, o.Size).HasPoint(point)) continue;
+            var p0 = point + new Vector2(0, -34);
             var box = new Rect2(p0.X - w / 2, p0.Y - 44 - age * 10, w, 34);
             box.Position = new Vector2(Mathf.Clamp(box.Position.X, 4, o.Size.X - w - 4), Mathf.Max(4, box.Position.Y));
             while (boxes.Any(b => b.Intersects(box.Grow(3)))) box.Position -= new Vector2(0, 40);
             boxes.Add(box);
-            o.DrawLine(new Vector2(box.GetCenter().X, box.End.Y), Screen(at) + new Vector2(0, -8 * scale), Ui.Gold with { A = 0.7f * a }, 1, true);
+            o.DrawLine(new Vector2(box.GetCenter().X, box.End.Y), point, Ui.Gold with { A = 0.7f * a }, 1, true);
             o.DrawRect(box, new Color(0.04f, 0.06f, 0.1f, 0.92f * a));
             o.DrawRect(box.Grow(-0.5f), Ui.Gold with { A = a }, false, 1);
             o.DrawRect(box.Grow(-3.5f), Ui.GoldDim with { A = 0.5f * a }, false, 1);
@@ -993,11 +1073,18 @@ public partial class Play : Control
     void HoverCard(Control o)
     {
         if (world == null || view.Hover < 0) return;
-        var m = o.GetLocalMousePosition() / scale;
-        var e = world.Enemies.Where(x => !x.Dead).MinBy(x => WorldView.P(x.X, x.Y).DistanceSquaredTo(m + new Vector2(0, 5)));
+        var m = o.GetLocalMousePosition();
+        Enemy? e = null;
+        float nearest = 22 * 22;
+        foreach (var enemy in world.Enemies)
+        {
+            var body = SplatScene.EnemyAt(enemy, view.Alpha) + Vector3.Up * (SplatScene.EnemyHeight(enemy, view.GameClock) * 0.58f);
+            float distance = view.Project(body).DistanceSquaredTo(m);
+            if (!enemy.Dead && distance < nearest) { e = enemy; nearest = distance; }
+        }
         var lines = new List<(string, Color)>();
         string title;
-        if (e != null && WorldView.P(e.X, e.Y).DistanceTo(m + new Vector2(0, 5)) < 9)
+        if (e != null)
         {
             title = $"{e.Def.Name.ToUpperInvariant()}  {e.Hp}/{e.Def.Hp}";
             if (e.Armor > 0 || e.Def.Armor > 0) lines.Add(($"Armor {e.Armor}{(e.Armor < e.Def.Armor ? $" (of {e.Def.Armor})" : "")}", Ui.TextDim));
@@ -1034,21 +1121,27 @@ public partial class Play : Control
 
     // ---------- dev: drive the real input path (keys, clicks) through a whole level ----------
 
-    public Vector2 PadScreen(int x, int y) => GetGlobalTransform() * (mapOrigin + new Vector2(x + 0.5f, y + 0.5f) * WorldView.T * scale);
+    public Vector2 PadScreen(int x, int y) => map.GetGlobalTransform() * view.Project(view.Tile(y * level.W + x));
     public bool IsPrep => Prep && !modal.Visible;
     public bool IsDone => done;
 
     // ---------- dev: drop into a mid-wave moment (for screenshots and showcases) ----------
 
-    public void Showcase(Solution s, int waveIndex, double seconds, int select)
+    public void Showcase(Solution s, int waveIndex, double seconds, Vector2I? select, float[]? cam = null)
     {
         board = s.For(waveIndex).Clone();
         wave = waveIndex;
-        for (int i = 0; i < waveIndex; i++) results.Add(new WaveResult(i, 0, new Stats(), null, level.Lives));
+        foreach (var (start, layout) in s.From)
+            if (start <= wave) solution.From[start] = layout.Clone();
+        for (int i = 0; i < waveIndex; i++)
+            results.Add(Run.Wave(level, i, solution.For(i), Lives));
         world = new World(level, wave, board, Lives);
         int ticks = (int)(seconds * Content.Tps);
-        for (int i = 0; i < ticks && !world.Done; i++) { world.Step(); if (i > ticks - 10) { Discover(world.Fx); view.Absorb(world.Fx); } }
-        selected = select;
+        for (int i = 0; i < ticks && !world.Done; i++) { world.Step(); if (i > ticks - Content.Tps) { Discover(world.Fx); view.Absorb(world); } }
+        selected = select is { } xy && xy.X >= 0 && xy.X < level.W && xy.Y >= 0 && xy.Y < level.H
+            ? xy.Y * level.W + xy.X : -1;
+        if (cam is [var y, var p, var z])
+            view.SetView(y, p, z, selected >= 0 ? view.Tile(selected) + Vector3.Up * 0.6f : null);
         banner = ("", "", -99);
     }
 }

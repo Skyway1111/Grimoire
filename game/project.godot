@@ -12,6 +12,7 @@ window/size/viewport_width=1920
 window/size/viewport_height=1080
 window/size/window_width_override=1600
 window/size/window_height_override=900
+window/size/mode=2
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 
@@ -20,6 +21,8 @@ window/stretch/aspect="expand"
 project/assembly_name="Game"
 
 [rendering]
+
+driver/depth_prepass/enable=false
 
 textures/canvas_textures/default_texture_filter=0
 environment/defaults/default_clear_color=Color(0.039, 0.055, 0.09, 1)

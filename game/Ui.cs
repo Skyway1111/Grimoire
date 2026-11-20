@@ -34,7 +34,7 @@ public static class Ui
         Theme.SetStylebox("hover", "Button", Box(new Color("1a2640"), Gold));
         Theme.SetStylebox("pressed", "Button", Box(new Color("223050"), GoldBright));
         Theme.SetStylebox("disabled", "Button", Box(new Color("0e1420"), new Color("2a2a2a")));
-        Theme.SetStylebox("focus", "Button", new StyleBoxEmpty());
+        Theme.SetStylebox("focus", "Button", Box(Colors.Transparent, GoldBright, 2));
         foreach (var k in new[] { "font_color", "font_focus_color" }) Theme.SetColor(k, "Button", Text);
         Theme.SetColor("font_hover_color", "Button", GoldBright);
         Theme.SetColor("font_pressed_color", "Button", GoldBright);
@@ -174,19 +174,34 @@ public partial class Tile : Control
     public bool Selected, Disabled;
     public float Hot;
 
-    public override void _Ready() { MouseDefaultCursorShape = CursorShape.PointingHand; MouseEntered += () => { Sfx.Play("ui_hover", -14); Hovered?.Invoke(); }; }
+    public override void _Ready()
+    {
+        MouseDefaultCursorShape = CursorShape.PointingHand;
+        FocusMode = Disabled ? FocusModeEnum.None : FocusModeEnum.All;
+        MouseEntered += () => { Sfx.Play("ui_hover", -14); Hovered?.Invoke(); };
+    }
     public override void _Process(double dt)
     {
-        float target = IsHovered() || Selected ? 1 : 0;
+        float target = IsHovered() || HasFocus() || Selected ? 1 : 0;
         Hot = Mathf.MoveToward(Hot, target, (float)dt * 8);
         QueueRedraw();
     }
     bool IsHovered() => GetGlobalRect().HasPoint(GetGlobalMousePosition()) && IsVisibleInTree();
     public override void _GuiInput(InputEvent e)
     {
-        if (e is not InputEventMouseButton { Pressed: true } mb) return;
-        if (mb.ButtonIndex == MouseButton.Left && Click != null) { Sfx.Play("ui_click", -6); Click(); AcceptEvent(); }
-        if (mb.ButtonIndex == MouseButton.Right && RightClick != null) { RightClick(); AcceptEvent(); }
+        if (Disabled) return;
+        if (Click != null && (e is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left }
+            || e is InputEventKey { Pressed: true, Echo: false, Keycode: Key.Enter or Key.KpEnter }))
+        {
+            Sfx.Play("ui_click", -6);
+            Click();
+            AcceptEvent();
+        }
+        if (e is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Right } && RightClick != null)
+        {
+            RightClick();
+            AcceptEvent();
+        }
     }
     public override void _Draw() => Paint?.Invoke(this);
 }

@@ -1,0 +1,941 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using Godot;
+using Grimoire;
+
+public partial class SplatScene : Node3D
+{
+    static readonly Dictionary<string, Splat[]> Catalog = [];
+    static readonly Dictionary<string, MultiMesh> Models = [];
+    static ArrayMesh? splatMesh;
+    static ShaderMaterial gaussian = null!, shadow = null!, portal = null!, inkPost = null!;
+    const string Assets = "res://splats/";
+
+    // One triangle with inradius 0.5 per splat: at art resolution vertices cost more than the corner fragments it wastes.
+    public static ArrayMesh SplatMesh => splatMesh ??= BuildSplatMesh();
+    static ArrayMesh BuildSplatMesh()
+    {
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = new Vector3[] { new(0, 1, 0), new(-0.8660254f, -0.5f, 0), new(0.8660254f, -0.5f, 0) };
+        var mesh = new ArrayMesh();
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        return mesh;
+    }
+
+    // Art grid rows for the whole window; each art pixel is a whole number of physical pixels.
+    const float ArtRows = 540;
+    float pixelScale = 1;
+
+    /// Renders the scene at art resolution inside host and enlarges it with nearest filtering.
+    public static void Mount(Control host, SplatScene scene)
+    {
+        var viewport = new SubViewport { OwnWorld3D = true };
+        viewport.AddChild(new WorldEnvironment { Environment = new Godot.Environment {
+            BackgroundMode = Godot.Environment.BGMode.Color, BackgroundColor = new Color("020306"),
+            GlowEnabled = true, GlowIntensity = 0.85f, GlowStrength = 1.05f, GlowBloom = 0.06f,
+            GlowHdrThreshold = 0.92f, GlowHdrScale = 1.5f,
+            GlowBlendMode = Godot.Environment.GlowBlendModeEnum.Additive
+        } });
+        viewport.AddChild(scene);
+        var holder = new SubViewportContainer { TextureFilter = CanvasItem.TextureFilterEnum.Nearest, MouseFilter = Control.MouseFilterEnum.Ignore };
+        holder.AddChild(viewport);
+        host.AddChild(holder);
+        void Fit()
+        {
+            float screen = host.GetScreenTransform().Scale.Y;
+            float art = Mathf.Max(1, Mathf.Round(host.GetTree().Root.Size.Y / ArtRows));
+            var size = host.Size * screen / art;
+            if (size.X < 1 || size.Y < 1) return;
+            viewport.Size = new Vector2I(Mathf.CeilToInt(size.X), Mathf.CeilToInt(size.Y));
+            holder.Scale = Vector2.One * (scene.pixelScale = art / screen);
+            scene.FrameCamera();
+        }
+        host.Resized += Fit;
+        if (host.IsNodeReady()) Callable.From(Fit).CallDeferred();
+        else host.Ready += Fit;
+    }
+
+    readonly record struct Splat(Transform3D Transform, Color Color);
+    readonly Dictionary<int, Node3D> walls = [];
+    readonly Dictionary<int, Pedestal> sockets = [];
+    readonly Dictionary<int, Actor> actors = [];
+    readonly Dictionary<string, Stack<Actor>> actorPool = [];
+    readonly List<int> expired = [];
+    readonly List<(Node3D Body, float Time)> fallen = [];
+    readonly List<(MultiMeshInstance3D Ring, float Speed)> spinners = [];
+    protected Camera3D camera = null!;
+    protected Node3D stage = null!;
+    protected ShaderMaterial? waterMat;
+    protected Level level = null!;
+    Vector3 focus, targetFocus;
+    float yaw, pitch, zoom, targetYaw, targetPitch, targetZoom, sideShift;
+    int frame;
+
+    sealed record Pedestal(Node3D Root, Socket Socket, MultiMeshInstance3D Focus, MultiMeshInstance3D? Infusion, MultiMeshInstance3D? Halo);
+
+    sealed record Actor(string Key, Node3D Root, MultiMeshInstance3D Model, MeshInstance3D Shadow, MultiMeshInstance3D Ice)
+    {
+        public float Angle;
+        public int Frame;
+        public Color Tint = Colors.White;
+        public Vector3 Gait;
+    }
+
+    static readonly PlaneMesh Footprint = new() { Size = new Vector2(0.95f, 0.82f) };
+    static readonly SphereMesh Iris = new() { Radius = 0.5f, Height = 1, RadialSegments = 48, Rings = 14 };
+    static readonly QuadMesh PostQuad = new() { Size = new Vector2(2, 2), FlipFaces = true };
+
+    // Shared 16-slot dynamic point-light arrays (pushed once per frame to gaussian & water shaders).
+    readonly Vector4[] lightPos = new Vector4[16];
+    readonly Vector4[] lightCol = new Vector4[16];
+    readonly float[] lightPri = new float[16];
+    int lightCount;
+
+    protected void ClearLights() => lightCount = 0;
+    protected void AddLight(Vector3 pos, float radius, Color linearColor, float intensity, float priority = 0)
+    {
+        if (radius <= 0.05f || intensity <= 0.01f) return;
+        float score = priority > 0 ? priority : intensity * radius;
+        int slot;
+        if (lightCount < 16) slot = lightCount++;
+        else
+        {
+            slot = -1;
+            float worst = score;
+            for (int i = 0; i < 16; i++)
+                if (lightPri[i] < worst) { worst = lightPri[i]; slot = i; }
+            if (slot < 0) return;
+        }
+        lightPos[slot] = new Vector4(pos.X, pos.Y, pos.Z, 1f / radius);
+        lightCol[slot] = new Vector4(linearColor.R, linearColor.G, linearColor.B, intensity);
+        lightPri[slot] = score;
+    }
+
+    protected void FlushLights()
+    {
+        gaussian.SetShaderParameter("u_light_pos", lightPos);
+        gaussian.SetShaderParameter("u_light_col", lightCol);
+        gaussian.SetShaderParameter("u_light_count", lightCount);
+        if (waterMat != null)
+        {
+            waterMat.SetShaderParameter("u_light_pos", lightPos);
+            waterMat.SetShaderParameter("u_light_col", lightCol);
+            waterMat.SetShaderParameter("u_light_count", lightCount);
+        }
+    }
+
+    // Catalog splat color is (ramp, light, 0, kind); the shader resolves it through this palette.
+    static Color[][] ramps = [];
+    public static string CatalogPath = "res://splats/catalog.splat";
+
+    static void LoadCatalog()
+    {
+        if (Catalog.Count != 0) return;
+        gaussian = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "gaussian.gdshader") };
+        shadow = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "shadow.gdshader"), RenderPriority = 1 };
+        portal = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "portal.gdshader") };
+        inkPost = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "ink_post.gdshader"), RenderPriority = -10 };
+        var bytes = Godot.FileAccess.GetFileAsBytes(CatalogPath);
+        if (bytes.Length == 0) throw new InvalidDataException($"Missing splat catalog {CatalogPath}");
+        using var unpacked = new MemoryStream();
+        using (var zip = new GZipStream(new MemoryStream(bytes), CompressionMode.Decompress)) zip.CopyTo(unpacked);
+        unpacked.Position = 0;
+        using var reader = new BinaryReader(unpacked);
+        if (reader.ReadUInt32() != 0x324b4e49) throw new InvalidDataException("Invalid Ink Studio splat catalog");
+        ramps = new Color[reader.ReadByte()][];
+        var image = Image.CreateEmpty(8, ramps.Length, false, Image.Format.Rgba8);
+        for (int r = 0; r < ramps.Length; r++)
+        {
+            int length = reader.ReadByte();
+            reader.ReadByte();
+            ramps[r] = new Color[length];
+            for (int k = 0; k < length; k++)
+            {
+                var c = Color.Color8(reader.ReadByte(), reader.ReadByte(), reader.ReadByte());
+                ramps[r][k] = c;
+                image.SetPixel(k, r, c with { A = length * 16 / 255f });
+            }
+        }
+        gaussian.SetShaderParameter("palette", ImageTexture.CreateFromImage(image));
+        while (unpacked.Position < unpacked.Length)
+        {
+            string key = System.Text.Encoding.ASCII.GetString(reader.ReadBytes(reader.ReadByte()));
+            var splats = new Splat[reader.ReadInt32()];
+            for (int i = 0; i < splats.Length; i++)
+            {
+                var p = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                var x = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                var y = new Vector3(0, reader.ReadSingle(), reader.ReadSingle());
+                var z = new Vector3(0, 0, reader.ReadSingle());
+                var tag = reader.ReadBytes(4);
+                splats[i] = new(new Transform3D(new Basis(x, y, z), p), new Color(tag[0], tag[1] / 255f, 0, tag[2]));
+            }
+            Catalog.Add(key, splats);
+        }
+    }
+
+    static Color Resolve(Color splat)
+    {
+        var ramp = ramps[(int)splat.R];
+        return ramp[Math.Clamp((int)(splat.G * ramp.Length), 0, ramp.Length - 1)];
+    }
+
+    void Portal(Node3D parent, Vector3 p, float diameter, float yaw, Color color, float spinSpeed)
+    {
+        var iris = new MeshInstance3D { Mesh = Iris, MaterialOverride = portal, Position = p,
+            Rotation = new Vector3(0, yaw, 0), Scale = new Vector3(diameter, diameter, diameter * 0.28f),
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+        parent.AddChild(iris);
+        iris.SetInstanceShaderParameter("rune", color);
+
+        // Live rotating 3D celestial astrolabe ring around the portal (Silicon Jungle diorama signature!)
+        var ring = Model("astrolabe");
+        ring.Position = p;
+        ring.Rotation = new Vector3(0, yaw, 0);
+        ring.Scale = Vector3.One * (diameter * 0.755f);
+        parent.AddChild(ring);
+        spinners.Add((ring, spinSpeed));
+    }
+
+    static MultiMesh Pack(IReadOnlyList<Splat> splats, bool creature = false, bool flying = false)
+    {
+        int stride = creature ? 20 : 16;
+        var data = new float[splats.Count * stride];
+        var low = splats[0].Transform.Origin;
+        var high = low;
+        for (int i = 0, j = 0; i < splats.Count; i++)
+        {
+            var (t, c) = splats[i];
+            WriteInstance(data, j, t.Basis, t.Origin, c);
+            if (creature)
+            {
+                var p = t.Origin;
+                float side = Mathf.Sign(p.X);
+                float leg = Mathf.Clamp((0.56f - p.Y) / 0.46f, 0, 1);
+                float arm = Mathf.SmoothStep(0.20f, 0.32f, Mathf.Abs(p.X)) * Mathf.Clamp((0.87f - p.Y) / 0.41f, 0, 1);
+                data[j + 16] = flying ? 0 : side * (0.20f * leg - 0.16f * arm);
+                data[j + 17] = flying ? 0 : side * leg * 0.13f;
+                data[j + 18] = flying ? Mathf.SmoothStep(0.15f, 0.47f, Mathf.Abs(p.X)) * 0.22f : 0;
+            }
+            j += stride;
+            var radius = new Vector3(t.Basis.Row0.Length(), t.Basis.Row1.Length(), t.Basis.Row2.Length()) * 2;
+            low = low.Min(t.Origin - radius);
+            high = high.Max(t.Origin + radius);
+        }
+        return new MultiMesh {
+            Mesh = SplatMesh, TransformFormat = MultiMesh.TransformFormatEnum.Transform3D, UseColors = true, UseCustomData = creature,
+            CustomAabb = new Aabb(low, high - low).Grow(creature ? 0.28f : 0.08f), InstanceCount = splats.Count, Buffer = data
+        };
+    }
+
+    internal static void WriteInstance(float[] data, int j, Basis b, Vector3 p, Color c)
+    {
+        data[j++] = b.X.X; data[j++] = b.Y.X; data[j++] = b.Z.X; data[j++] = p.X;
+        data[j++] = b.X.Y; data[j++] = b.Y.Y; data[j++] = b.Z.Y; data[j++] = p.Y;
+        data[j++] = b.X.Z; data[j++] = b.Y.Z; data[j++] = b.Z.Z; data[j++] = p.Z;
+        data[j++] = c.R; data[j++] = c.G; data[j++] = c.B; data[j] = c.A;
+    }
+
+    static MultiMeshInstance3D Draw(MultiMesh mesh) => new() {
+        Multimesh = mesh, MaterialOverride = gaussian, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+    };
+
+    protected static MultiMeshInstance3D Model(string key, bool creature = false)
+    {
+        if (!Models.TryGetValue(key, out var mesh)) Models[key] = mesh = Pack(Catalog[key], creature, key == "wisp");
+        return Draw(mesh);
+    }
+
+    static void Stamp(List<Splat> target, string key, Transform3D matrix, float shade)
+    {
+        foreach (var s in Catalog[key])
+            target.Add(new Splat(matrix * s.Transform, s.Color with { G = s.Color.G * shade }));
+    }
+
+    static void Stamp(List<Splat> target, string key, Vector3 at, Vector3 scale, float yaw = 0, float shade = 1f) =>
+        Stamp(target, key, new Transform3D(new Basis(Vector3.Up, yaw) * Basis.FromScale(scale), at), shade);
+
+    static void Stamp(List<Splat> target, string key, Vector3 at, float scale = 1, float yaw = 0, float shade = 1f) =>
+        Stamp(target, key, at, Vector3.One * scale, yaw, shade);
+
+    // Lantern light baked into each splat's lamp channel (COLOR.b); the shader adds it as warm, flickering light.
+    static void Lamps(IEnumerable<List<Splat>> chunks, List<Vector3> lamps)
+    {
+        const float reach = 2.6f;
+        foreach (var chunk in chunks)
+            for (int i = 0; i < chunk.Count; i++)
+            {
+                var s = chunk[i];
+                if (s.Color.A == 3) continue;
+                float gain = 0;
+                foreach (var lamp in lamps)
+                {
+                    float d = s.Transform.Origin.DistanceTo(lamp) / reach;
+                    if (d < 1) gain += (1 - d) * (1 - d);
+                }
+                if (gain > 0) chunk[i] = s with { Color = s.Color with { B = gain } };
+            }
+    }
+
+    // Shadows cast across models onto the ground (each model is already self-shadowed), and the top-down color and height map the water reflects and foams against.
+    static void BakeLight(ICollection<List<Splat>> chunks, ShaderMaterial water, Vector2 origin, int width, int depth)
+    {
+        const int density = 9;
+        int w = width * density, h = depth * density;
+        int Cell(float x, float z) => Math.Clamp((int)((z - origin.Y) * density), 0, h - 1) * w
+            + Math.Clamp((int)((x - origin.X) * density), 0, w - 1);
+        int SunCell(Vector3 p) => Cell(p.X + 0.625f * p.Y, p.Z - 0.5625f * p.Y);
+        var sun = new float[w * h];
+        var top = new float[w * h];
+        Array.Fill(sun, -2);
+        Array.Fill(top, -2);
+        foreach (var chunk in chunks)
+            foreach (var s in chunk)
+            {
+                var p = s.Transform.Origin;
+                int cell = SunCell(p);
+                sun[cell] = Mathf.Max(sun[cell], p.Y);
+            }
+        var pixels = new byte[w * h * 4];
+        foreach (var chunk in chunks)
+            for (int i = 0; i < chunk.Count; i++)
+            {
+                var s = chunk[i];
+                var p = s.Transform.Origin;
+                int sc = SunCell(p);
+                float occlusion = s.Color.A == 3 || p.Y > 0.35f ? 0 : Mathf.SmoothStep(0.12f, 0.50f, sun[sc] - p.Y);
+                chunk[i] = s = s with { Color = s.Color with { G = s.Color.G * (1 - 0.5f * occlusion) } };
+                int cell = Cell(p.X, p.Z);
+                if (top[cell] >= p.Y) continue;
+                top[cell] = p.Y;
+                var rgb = Resolve(s.Color);
+                int j = cell * 4;
+                pixels[j] = (byte)rgb.R8; pixels[j + 1] = (byte)rgb.G8; pixels[j + 2] = (byte)rgb.B8;
+                pixels[j + 3] = (byte)Math.Clamp((int)((p.Y + 0.6f) * 42), 1, 255);
+            }
+        using var image = Image.CreateFromData(w, h, false, Image.Format.Rgba8, pixels);
+        water.SetShaderParameter("land", ImageTexture.CreateFromImage(image));
+        water.SetShaderParameter("land_bounds", new Vector4(origin.X, origin.Y, width, depth));
+    }
+
+    static Camera3D Camera(Node3D root, Vector3 at, Vector3 eye, float height, bool horizontal = false)
+    {
+        var cam = new Camera3D { Projection = Camera3D.ProjectionType.Orthogonal, Size = height, Near = 0.05f, Far = 85, Current = true };
+        if (horizontal) cam.KeepAspect = Camera3D.KeepAspectEnum.Width;
+        // Fullscreen 3D pixel-art ink outline + contact AO post-process quad mounted directly to the camera.
+        cam.AddChild(new MeshInstance3D {
+            Mesh = PostQuad, MaterialOverride = inkPost, ExtraCullMargin = 16384f,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        });
+        root.AddChild(cam);
+        cam.Position = at + eye * 32;
+        cam.LookAt(at);
+        return cam;
+    }
+
+    ShaderMaterial Water(Node3D root, Vector3 at, Vector2 size, bool cold = false)
+    {
+        var material = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "water.gdshader") };
+        material.SetShaderParameter("focal", new Vector2(at.X, at.Z - 1.5f));
+        material.SetShaderParameter("island", island);
+        if (cold)
+        {
+            material.SetShaderParameter("deep", new Color("040914"));
+            material.SetShaderParameter("shoal", new Color("102846"));
+            material.SetShaderParameter("sheen", new Color("478cb5"));
+        }
+        root.AddChild(new MeshInstance3D {
+            Mesh = new PlaneMesh { Size = size }, MaterialOverride = material, Position = at,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        });
+        waterMat = material;
+        return material;
+    }
+
+    static Vector4 island;
+    static void Island(Vector2 center, Vector2 radius) =>
+        gaussian.SetShaderParameter("u_island", island = new Vector4(center.X, center.Y, 1 / radius.X, 1 / radius.Y));
+
+    static Vector3 Center(int x, int y) => new(x + 0.5f, 0, y + 0.5f);
+    public Vector3 Tile(int t) => Center(t % level.W, t / level.W);
+    protected static Vector3 FloorAt(int x, int y) => new(x / (float)Content.Tile, 0, y / (float)Content.Tile);
+    public Vector2 Project(Vector3 p) => camera.UnprojectPosition(p) * pixelScale;
+    Vector3 Ground(Vector2 pixel)
+    {
+        var origin = camera.ProjectRayOrigin(pixel / pixelScale);
+        var ray = camera.ProjectRayNormal(pixel / pixelScale);
+        return origin - ray * (origin.Y / ray.Y);
+    }
+
+    public int Pick(Vector2 pixel, bool towers, Board board)
+    {
+        var p = Ground(pixel);
+        int x = Mathf.FloorToInt(p.X), z = Mathf.FloorToInt(p.Z);
+        int tile = x >= 0 && z >= 0 && x < level.W && z < level.H ? z * level.W + x : -1;
+        if (!towers) return tile;
+        var ray = camera.ProjectRayNormal(pixel / pixelScale);
+        var dir = new Vector2(ray.X, ray.Z) / ray.Y;
+        float nearest = -1;
+        foreach (int t in board.Pedestals.Keys)
+        {
+            var baseAt = Tile(t);
+            var offset = new Vector2(baseAt.X - p.X, baseAt.Z - p.Z);
+            float h = Mathf.Clamp(offset.Dot(dir) / dir.LengthSquared(), 0.1f, 1.75f);
+            if ((dir * h - offset).LengthSquared() < 0.36f * 0.36f && h > nearest) { nearest = h; tile = t; }
+        }
+        return tile;
+    }
+
+    public void ResetCamera()
+    {
+        focus = targetFocus = new Vector3(level.W * 0.5f, 0.55f, level.H * 0.5f);
+        yaw = targetYaw = -0.19f; pitch = targetPitch = 0.78f; zoom = targetZoom = 1f;
+        FrameCamera();
+    }
+
+    public void SetView(float y, float p, float z, Vector3? at = null)
+    {
+        if (at is { } f) focus = targetFocus = f;
+        yaw = targetYaw = y;
+        pitch = targetPitch = Mathf.Clamp(p, level == null ? 0.10f : 0.22f, 1.36f);
+        zoom = targetZoom = Mathf.Clamp(z, 0.26f, 1.35f);
+        FrameCamera();
+    }
+
+    public void Orbit(Vector2 delta)
+    {
+        targetYaw -= delta.X * 0.006f;
+        targetPitch = Mathf.Clamp(targetPitch + delta.Y * 0.005f, level == null ? 0.10f : 0.22f, 1.36f);
+    }
+
+    public void ZoomAt(Vector2 pixel, float factor)
+    {
+        var before = Ground(pixel);
+        zoom = targetZoom = Mathf.Clamp(targetZoom * factor, 0.26f, 1.35f);
+        FrameCamera();
+        MoveFocus(before - Ground(pixel));
+    }
+
+    public void Pan(Vector2 from, Vector2 to) => MoveFocus(Ground(from) - Ground(to));
+    void MoveFocus(Vector3 delta)
+    {
+        targetFocus.X = Mathf.Clamp(targetFocus.X + delta.X, 0, level.W);
+        targetFocus.Z = Mathf.Clamp(targetFocus.Z + delta.Z, 0, level.H);
+        focus = targetFocus;
+        FrameCamera();
+    }
+
+    protected void UpdateCamera(float dt)
+    {
+        if (camera == null) return;
+        float k = 1f - Mathf.Exp(-18f * dt);
+        bool moved = Mathf.Abs(targetYaw - yaw) > 1e-4f || Mathf.Abs(targetPitch - pitch) > 1e-4f
+            || Mathf.Abs(targetZoom - zoom) > 1e-4f || focus.DistanceSquaredTo(targetFocus) > 1e-6f;
+        if (!moved) return;
+        yaw = Mathf.Lerp(yaw, targetYaw, k);
+        pitch = Mathf.Lerp(pitch, targetPitch, k);
+        zoom = Mathf.Lerp(zoom, targetZoom, k);
+        focus = focus.Lerp(targetFocus, k);
+        FrameCamera();
+    }
+
+    public void FrameCamera()
+    {
+        if (camera == null) return;
+        var eye = new Vector3(Mathf.Sin(yaw) * Mathf.Cos(pitch), Mathf.Sin(pitch), Mathf.Cos(yaw) * Mathf.Cos(pitch));
+        camera.Position = focus + eye * 35;
+        camera.LookAt(focus);
+        if (level == null)
+        {
+            camera.TranslateObjectLocal(Vector3.Left * sideShift);
+            return;
+        }
+        var size = GetViewport().GetVisibleRect().Size;
+        float s = Mathf.Abs(Mathf.Sin(yaw)), c = Mathf.Abs(Mathf.Cos(yaw));
+        float width = c * level.W + s * level.H + 1;
+        float height = (s * level.W + c * level.H) * Mathf.Sin(pitch) + 2.3f * Mathf.Cos(pitch) + 0.7f;
+        float aspect = size.Y / Mathf.Max(size.X, 1);
+        float fit = Mathf.Max(width * aspect, height);
+        float inspection = Mathf.Max(level.W * aspect, level.H * 0.7f + 2);
+        camera.Size = Mathf.Lerp(inspection, fit, Mathf.SmoothStep(0.62f, 1, zoom)) * zoom;
+    }
+
+    public void Load(Level lv)
+    {
+        LoadCatalog();
+        level = lv;
+        stage?.QueueFree();
+        preview = null;
+        previewSchool = null;
+        stage = new Node3D { Name = "Battlefield" };
+        AddChild(stage);
+        sockets.Clear();
+        walls.Clear();
+        actors.Clear();
+        actorPool.Clear();
+        fallen.Clear();
+        spinners.Clear();
+        camera = Camera(stage, Vector3.Zero, new Vector3(0, 1, 1), 16);
+        Island(new Vector2(lv.W * 0.5f, lv.H * 0.5f), new Vector2(lv.W * 0.56f, lv.H * 0.64f));
+        ResetCamera();
+        BuildMap(lv, Water(stage, new Vector3(focus.X, -0.47f, focus.Z), new Vector2(150, 150)));
+    }
+
+    void BuildMap(Level lv, ShaderMaterial water)
+    {
+        var chunks = new Dictionary<(int, int), List<Splat>>();
+        List<Splat> Chunk(int x, int y)
+        {
+            var key = (x / 4, y / 4);
+            if (!chunks.TryGetValue(key, out var list)) chunks[key] = list = [];
+            return list;
+        }
+        var random = new Random(413 + lv.W * lv.H);
+        var lamps = new List<Vector3>();
+        float Roll() => random.NextSingle();
+        var terrain = string.Concat(lv.Rows).ToCharArray();
+        for (int i = 0; i < terrain.Length; i++)
+        {
+            if (terrain[i] != 'T') continue;
+            int x = i % lv.W, z = i / lv.W;
+            float dx = Mathf.Abs((x + 0.5f) * 2 / lv.W - 1), dz = Mathf.Abs((z + 0.5f) * 2 / lv.H - 1);
+            if (Mathf.Pow(dx, 4) + Mathf.Pow(dz, 4) > 0.59f + 0.52f * Noise.Value(x, z, 2.7f, 81))
+                terrain[i] = 'w';
+        }
+        char At(int x, int y) => x >= 0 && y >= 0 && x < lv.W && y < lv.H ? terrain[y * lv.W + x] : 'w';
+        bool Road(int x, int y) => At(x, y) is '.' or '~' or 'S' or 'G';
+        for (int y = 0; y < lv.H; y++)
+            for (int x = 0; x < lv.W; x++)
+            {
+                char tile = At(x, y);
+                var p = Center(x, y);
+                var ink = Chunk(x, y);
+                float distance = new Vector2((x + 0.5f) / lv.W - 0.50f, (y + 0.5f) / lv.H - 0.56f).Length();
+                float moody = 1.04f - 0.46f * distance + (Roll() - 0.5f) * 0.08f;
+                int variant = random.Next(5);
+                float yaw = (Roll() - 0.5f) * 0.8f;
+                bool lane = Road(x, y);
+                if (tile == 'w')
+                {
+                    if (Roll() < 0.46f) Stamp(ink, "lilies", p with { Y = -0.455f }, 0.75f + 0.42f * Roll(), yaw, moody);
+                    continue;
+                }
+                if (lane)
+                {
+                    var rotation = new Basis(Vector3.Up, random.Next(4) * Mathf.Pi / 2);
+                    var transform = new Transform3D(rotation, p);
+                    Stamp(ink, "road" + variant, transform, moody + 0.065f);
+                    if (!Road(x, y + 1)) Stamp(ink, "kerb", p + new Vector3(0, 0, 0.495f), 1, 0, moody);
+                    if (!Road(x, y - 1)) Stamp(ink, "kerb", p + new Vector3(0, 0, -0.495f), 1, Mathf.Pi, moody * 0.87f);
+                    if (!Road(x + 1, y)) Stamp(ink, "kerb", p + new Vector3(0.495f, 0, 0), 1, Mathf.Pi / 2, moody);
+                    if (!Road(x - 1, y)) Stamp(ink, "kerb", p + new Vector3(-0.495f, 0, 0), 1, -Mathf.Pi / 2, moody * 0.9f);
+                }
+                else Stamp(ink, "bank" + variant, p, new Vector3(1, 1, 0.88f), random.Next(2) * Mathf.Pi, moody);
+                if (At(x, y + 1) == 'w') Stamp(ink, "shore", p + new Vector3(0, 0, 0.46f), 1, 0, 0.88f);
+                if (At(x, y - 1) == 'w') Stamp(ink, "shore", p + new Vector3(0, 0, -0.46f), 1, Mathf.Pi, 0.82f);
+                if (At(x - 1, y) == 'w') Stamp(ink, "shore", p + new Vector3(-0.49f, 0, 0), 1, -Mathf.Pi / 2, 0.85f);
+                if (At(x + 1, y) == 'w') Stamp(ink, "shore", p + new Vector3(0.49f, 0, 0), 1, Mathf.Pi / 2, 0.78f);
+                switch (tile)
+                {
+                    case 'o':
+                        Stamp(ink, "pad", p); break;
+                    case 'I':
+                        Stamp(ink, "pillar", p with { Y = -0.06f }, Road(x, y - 1) ? 0.55f : 0.88f, yaw);
+                        break;
+                    case 'R':
+                        Stamp(ink, "ruin", p with { Y = -0.10f }, Road(x, y - 1) ? 0.51f : 0.72f, yaw);
+                        break;
+                    case 'H':
+                        Stamp(ink, "drake", p with { Y = -0.08f }, 0.65f, 0.25f);
+                        break;
+                    case 'T':
+                        if (Roll() < 0.84f)
+                        {
+                            bool nearLane = false;
+                            for (int j = -2; j <= 2; j++)
+                                for (int i = -2; i <= 2; i++)
+                                    if (i * i + j * j <= 5 && (Road(x + i, y + j) || At(x + i, y + j) is 'o' or 'H')) nearLane = true;
+                            var offset = new Vector3((Roll() - 0.5f) * 0.57f, -0.10f, (Roll() - 0.5f) * 0.52f);
+                            float treeSize = nearLane ? 0.32f + Roll() * 0.30f : 0.70f + Roll() * 0.43f;
+                            string species = nearLane && variant < 3 ? "cypress" : variant == 4 && Roll() < 0.6f ? "vesper" : variant == 3 && Roll() < 0.4f ? "emberleaf" : variant < 3 ? "alder" : "spiretree";
+                            Stamp(ink, species, p + offset, treeSize, yaw * 6, moody);
+                        }
+                        break;
+                    case 'G':
+                    case 'S':
+                        float gateYaw = x == 0 ? 0.42f : tile == 'G' ? -0.65f : 0;
+                        float size = tile == 'G' ? 1.33f : 1.06f;
+                        var iris = p + Vector3.Up * size;
+                        Stamp(ink, "gate", p with { Y = -0.03f }, size, gateYaw);
+                        Portal(stage, iris, 1.02f * size, gateYaw, new Color(tile == 'G' ? "ffd184" : "9d7dff"), tile == 'G' ? 0.28f : -0.35f);
+                        break;
+                    case '#':
+                        var side = Road(x + 1, y) ? Vector3.Right : Road(x - 1, y) ? Vector3.Left : Road(x, y + 1) ? Vector3.Back : Road(x, y - 1) ? Vector3.Forward : Vector3.Zero;
+                        if (side != Vector3.Zero && (x * 7 + y * 5) % 5 == 0)
+                        {
+                            var at = p + side * 0.34f + new Vector3(0, -0.06f, 0);
+                            Stamp(ink, "lantern", at, 0.82f, yaw, moody);
+                            lamps.Add(at + Vector3.Up * 0.8f);
+                        }
+                        else if (Roll() < 0.58f)
+                        {
+                            var at = p + new Vector3((Roll() - 0.5f) * 0.34f, -0.08f, (Roll() - 0.5f) * 0.32f);
+                            Stamp(ink, variant == 0 ? "masonry" : variant < 3 ? "foxfire" : "reeds", at, 0.53f + 0.37f * Roll(), yaw, moody);
+                        }
+                        break;
+                }
+            }
+        if (lv.H >= 11 && lv.W >= 19)
+            foreach (int x in new[] { 3, 7, lv.W - 6 })
+                if (!Enumerable.Range(x - 1, 3).Any(i => Enumerable.Range(0, 2).Any(y => Road(i, y) || At(i, y) == 'o')))
+                    Stamp(Chunk(x, 1), x == 7 ? "standard" : "abbey", Center(x, 1) with { Y = -0.07f }, x == 7 ? 1.15f : 0.82f, 0, 0.87f);
+        Lamps(chunks.Values, lamps);
+        BakeLight(chunks.Values, water, new Vector2(-3, -3), lv.W + 6, lv.H + 6);
+        foreach (var chunk in chunks.Values)
+            if (chunk.Count > 0) stage.AddChild(Draw(Pack(chunk)));
+    }
+
+    // Animated Title Screen Reliquary Diorama with spinning Astrolabe Portal, dynamic lighting & floating arcane motes!
+    SplatLight? titleMotes;
+    float titleClock;
+
+    /// Dev view: catalog models in a row on flagstones under a warm and a cool lamp.
+    public static SplatScene Gallery(string[] keys, float yaw, float pitch, float span = 0)
+    {
+        LoadCatalog();
+        var root = new SplatScene();
+        root.Ready += () =>
+        {
+            float width = keys.Length * 1.6f;
+            Island(new Vector2(0, 0), new Vector2(width, 6));
+            root.focus = root.targetFocus = new Vector3(0, keys.Any(k => k.StartsWith("tower_")) ? 1.0f : 0.55f, 0);
+            root.camera = Camera(root, root.focus, Vector3.Back, span > 0 ? span : width + 0.6f, true);
+            if (span > 0) root.focus = root.targetFocus = new Vector3(0, span * 0.24f, 0);
+            root.yaw = root.targetYaw = yaw; root.pitch = root.targetPitch = pitch; root.zoom = root.targetZoom = 1;
+            root.FrameCamera();
+            var ink = new List<Splat>();
+            for (int x = -(int)(width / 2) - 1; x <= width / 2; x++)
+                for (int z = -1; z <= 1; z++)
+                    Stamp(ink, "road" + Math.Abs(x * 3 + z) % 5, Center(x, z), 1);
+            root.AddChild(Draw(Pack(ink)));
+            for (int i = 0; i < keys.Length; i++)
+            {
+                var at = new Vector3((i - (keys.Length - 1) * 0.5f) * 1.6f, 0, 0);
+                if (Enum.TryParse<School>(keys[i], true, out var school)) Focus(root, school, 1).Position = at + Vector3.Up * 0.8f;
+                else if (keys[i].StartsWith("tower_") && Enum.TryParse(keys[i][6..], true, out school))
+                {
+                    var plinth = Model("plinth");
+                    plinth.Position = at;
+                    root.AddChild(plinth);
+                    Focus(root, school, 0.98f).Position = at + new Vector3(0, 1.44f, -0.06f);
+                }
+                else
+                {
+                    var model = Model(keys[i], keys[i] is "hollow" or "juggernaut" or "warden" or "tideborn" or "king" or "wisp");
+                    model.Position = at;
+                    root.AddChild(model);
+                }
+            }
+            root.ClearLights();
+            root.AddLight(new Vector3(-width * 0.3f, 1.6f, 1.2f), 4.5f, new Color(1.0f, 0.55f, 0.18f), 1.0f);
+            root.AddLight(new Vector3(width * 0.3f, 1.4f, 1.0f), 4.5f, new Color(0.3f, 0.7f, 1.0f), 0.9f);
+            root.FlushLights();
+        };
+        return root;
+    }
+
+    public static SplatScene Reliquary()
+    {
+        LoadCatalog();
+        var root = new SplatScene();
+        root.Ready += () =>
+        {
+            Island(new Vector2(0, -1.2f), new Vector2(5.8f, 4.6f));
+            root.focus = root.targetFocus = new Vector3(0, 1.80f, 0);
+            root.camera = Camera(root, root.focus, new Vector3(0, 0.3f, 1), 12.2f, true);
+            root.yaw = root.targetYaw = 0.18f; root.pitch = root.targetPitch = 0.25f; root.zoom = root.targetZoom = 1f;
+            root.sideShift = 2.55f;
+            root.FrameCamera();
+            var water = root.Water(root, new Vector3(-1.45f, -0.38f, 0), new Vector2(36, 42), true);
+            var ink = new List<Splat>();
+            Stamp(ink, "reliquary", Vector3.Zero, 1.04f, 0.08f);
+            Stamp(ink, "abbey", new Vector3(0.7f, -0.25f, -2.9f), new Vector3(1.45f, 1.62f, 1.4f), 0, 0.65f);
+            Stamp(ink, "abbey", new Vector3(-3.15f, -0.25f, -3.3f), 1.15f, 0.11f, 0.48f);
+            Stamp(ink, "ruin", new Vector3(3.7f, -0.2f, -1.7f), 1.37f, -0.28f, 0.68f);
+            root.Portal(root, new Vector3(0.68f, 2.82f, -2.72f), 1.92f, 0, new Color("6ae8f0"), 0.24f);
+            Stamp(ink, "vesper", new Vector3(3.38f, -0.30f, -1.76f), 1.68f, 0.68f);
+            Stamp(ink, "alder", new Vector3(-2.9f, -0.30f, -2.0f), 1.35f);
+            var random = new Random(781);
+            for (int i = 0; i < 42; i++)
+            {
+                float x = -5.4f + 10 * random.NextSingle(), z = -5.8f + 8.4f * random.NextSingle();
+                if (new Vector2(x, z).LengthSquared() < 4.2f) continue;
+                bool wooded = z < -2.3f || x > 2.65f;
+                var p = new Vector3(x, -0.30f, z);
+                var key = wooded && i % 3 == 0 ? "spiretree" : i % 7 == 0 ? "lantern" : i % 3 == 1 ? "masonry" : i % 5 == 0 ? "foxfire" : "reeds";
+                Stamp(ink, key, p, 0.55f + 0.65f * random.NextSingle(), -1 + 2 * random.NextSingle(), wooded ? 0.66f : 0.84f);
+            }
+            for (int i = 0; i < 6; i++)
+                Stamp(ink, "road" + (i % 3), new Vector3(-0.7f - 0.23f * i, -0.08f - 0.036f * i, 1.8f + 0.42f * i), 1, 0.04f * i, 0.68f);
+            BakeLight([ink], water, new Vector2(-9, -9), 18, 18);
+            root.AddChild(Draw(Pack(ink)));
+
+            root.titleMotes = new SplatLight { CustomAabb = new Aabb(new Vector3(-10, -2, -10), new Vector3(20, 12, 20)) };
+            root.AddChild(root.titleMotes);
+        };
+        return root;
+    }
+
+    public override void _Process(double dt)
+    {
+        if (level != null || titleMotes == null) return; // Battlefield updates in WorldView._Process
+        float fdt = (float)dt;
+        titleClock += fdt;
+        UpdateCamera(fdt);
+        UpdateSpinners(fdt);
+        ClearLights();
+        float pulse = 0.85f + 0.15f * Mathf.Sin(titleClock * 2.2f);
+        AddLight(new Vector3(0.68f, 2.82f, -2.5f), 8.5f, new Color(0.18f, 0.82f, 1.0f), 1.45f * pulse, 10);
+        AddLight(new Vector3(0.0f, 1.5f, 0.85f), 4.2f, new Color(0.28f, 0.86f, 0.96f), 0.72f, 8);
+        AddLight(new Vector3(0.0f, 2.9f, -0.45f), 4.0f, new Color(1.0f, 0.72f, 0.26f), 0.65f, 7);
+        float flicker = 0.9f + 0.1f * Mathf.Sin(titleClock * 11) * Mathf.Sin(titleClock * 7.3f);
+        AddLight(new Vector3(-1.1f, 0.35f, 1.0f), 2.4f, new Color(1.0f, 0.5f, 0.16f), 0.9f * flicker, 6);
+        AddLight(new Vector3(1.2f, 0.35f, 0.9f), 2.4f, new Color(1.0f, 0.5f, 0.16f), 0.8f * flicker, 6);
+        for (int i = 0; i < 36; i++)
+        {
+            float k = Mathf.PosMod(titleClock * 0.22f + i / 36f, 1f);
+            float a = i * 2.399f + titleClock * 0.35f;
+            float r = 0.9f + 2.8f * Noise.H01(i, 3, 7);
+            var p = new Vector3(Mathf.Cos(a) * r, 0.15f + k * 4.4f, Mathf.Sin(a) * r - 0.6f);
+            var c = i % 3 == 0 ? new Color(1.0f, 0.76f, 0.32f, Mathf.Sin(k * Mathf.Pi) * 0.85f)
+                : new Color(0.32f, 0.92f, 0.96f, Mathf.Sin(k * Mathf.Pi) * 0.80f);
+            titleMotes.Dot(p, 0.036f + 0.02f * (i % 2), c);
+        }
+        Shaft(titleMotes, new Vector3(1.4f, 0, -1.6f), 0.32f, titleClock, 1);
+        Shaft(titleMotes, new Vector3(-2.6f, 0, -0.8f), 0.22f, titleClock, 4);
+        FlushLights();
+        titleMotes.Flush();
+    }
+
+    static readonly Vector3 Moon = new Vector3(-0.48f, 0.77f, 0.42f).Normalized();
+
+    // Moonlight falling in a slow-breathing shaft onto g, dust drifting down it, a pale pool where it lands.
+    protected void Shaft(SplatLight light, Vector3 g, float width, float time, int seed)
+    {
+        float breathe = 0.65f + 0.35f * Mathf.Sin(time * 0.31f + seed * 1.7f);
+        light.Stroke(g, g + Moon * 8, width, new Color(0.55f, 0.68f, 1.0f, 0.09f * breathe));
+        AddLight(g + Vector3.Up * 0.4f, 2.2f, new Color(0.55f, 0.7f, 1.0f), 0.55f * breathe, 1.5f);
+        for (int j = 0; j < 7; j++)
+        {
+            float k = Mathf.PosMod(time * 0.045f + j / 7f + seed * 0.13f, 1), a = seed * 2.1f + j * 2.4f + time * 0.2f;
+            light.Dot(g + Moon * (0.3f + k * 4.5f) + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * 0.22f, 0.022f,
+                new Color(0.85f, 0.92f, 1.0f, Mathf.Sin(k * Mathf.Pi) * 0.7f));
+        }
+    }
+
+    protected void UpdateSpinners(float dt)
+    {
+        foreach (var (ring, speed) in spinners)
+            if (IsInstanceValid(ring)) ring.RotateObjectLocal(Vector3.Back, dt * speed);
+    }
+
+    static MultiMeshInstance3D Focus(Node3D parent, School school, float size)
+    {
+        var model = Model(school.ToString().ToLowerInvariant());
+        model.Scale = Vector3.One * size;
+        // Rich, deeply saturated Elden-Ring crest hue (no pastel washout!)
+        model.SetInstanceShaderParameter("tint", Pal.Of(school, 1).Lerp(Pal.Of(school, 2), 0.72f));
+        parent.AddChild(model);
+        return model;
+    }
+
+    MultiMeshInstance3D? preview;
+    School? previewSchool;
+
+    protected void Preview(int tile, School? school)
+    {
+        if (previewSchool != school || preview != null && !IsInstanceValid(preview))
+        {
+            if (IsInstanceValid(preview)) preview!.QueueFree();
+            previewSchool = school;
+            preview = school is { } s ? Focus(stage, s, 0.88f) : null;
+        }
+        if (preview != null) preview.Position = Tile(tile) + Vector3.Up * 1.18f;
+    }
+
+    protected virtual void PedestalChanged(int tile, Socket? socket) { }
+    protected void UpdateBoard(Board board, float clock)
+    {
+        foreach (var (t, socket) in board.Pedestals)
+        {
+            if (!sockets.TryGetValue(t, out var tower) || tower.Socket != socket)
+            {
+                tower?.Root.QueueFree();
+                var root = new Node3D { Name = $"Pedestal_{t}", Position = Tile(t) };
+                stage.AddChild(root);
+                root.AddChild(Model("plinth"));
+                var focus = Focus(root, socket.Carrier, socket.Resonant ? 1.18f : 0.98f);
+                var infusion = socket.Hybrid ? Focus(root, socket.Infusion!.Value, 0.48f) : null;
+                MultiMeshInstance3D? halo = null;
+                if (socket.Resonant)
+                {
+                    halo = Model("rune_ring");
+                    halo.Scale = Vector3.One * 0.56f;
+                    halo.SetInstanceShaderParameter("tint", Pal.Of(socket.Carrier, 2));
+                    root.AddChild(halo);
+                }
+                sockets[t] = tower = new Pedestal(root, socket, focus, infusion, halo);
+                PedestalChanged(t, socket);
+            }
+            float phase = clock * 1.65f + t * 0.84f;
+            float hover = 0.08f * Mathf.Sin(phase);
+            tower.Focus.Position = new Vector3(0, 1.44f + hover, -0.06f);
+            // Graceful ceremonial sway facing the viewer's orbit angle so every Elden-Ring crest reads heroically from 360°!
+            tower.Focus.Rotation = new Vector3(0.08f * Mathf.Sin(phase * 0.5f), yaw + Mathf.Sin(phase * 0.45f) * 0.32f, Mathf.Sin(phase * 0.8f) * 0.05f);
+            if (tower.Infusion is { } rune)
+            {
+                rune.Position = new Vector3(Mathf.Cos(phase * 1.18f) * 0.68f, 1.56f + hover, Mathf.Sin(phase * 1.18f) * 0.52f);
+                rune.Rotation = new Vector3(0.22f, phase * 1.1f, 0);
+            }
+            if (tower.Halo is { } ring)
+            {
+                ring.Position = new Vector3(0, 0.78f + hover * 0.4f, 0);
+                ring.Rotation = new Vector3(0.12f * Mathf.Sin(phase * 0.7f), clock * 0.65f + t, 0);
+            }
+        }
+        foreach (int t in board.Walls)
+        {
+            if (walls.ContainsKey(t)) continue;
+            var model = Model("wall");
+            model.Position = Tile(t);
+            stage.AddChild(model);
+            walls.Add(t, model);
+        }
+        expired.Clear();
+        foreach (var (t, socket) in sockets)
+            if (!board.Pedestals.ContainsKey(t)) { socket.Root.QueueFree(); expired.Add(t); }
+        foreach (int t in expired) { sockets.Remove(t); PedestalChanged(t, null); }
+        expired.Clear();
+        foreach (var (key, model) in walls)
+            if (!board.Walls.Contains(key)) { model.QueueFree(); expired.Add(key); }
+        foreach (int key in expired) walls.Remove(key);
+    }
+
+    Actor AcquireActor(string key)
+    {
+        if (actorPool.TryGetValue(key, out var stack) && stack.Count > 0)
+        {
+            var reused = stack.Pop();
+            reused.Root.Show();
+            reused.Shadow.Show();
+            reused.Ice.Hide();
+            return reused;
+        }
+        var root = new Node3D();
+        var model = Model(key, true);
+        var spot = new MeshInstance3D {
+            Mesh = Footprint,
+            MaterialOverride = shadow, Position = new Vector3(0.06f, 0.045f, 0.08f),
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        };
+        var ice = Model("ice_shard");
+        ice.SetInstanceShaderParameter("tint", Pal.Of(School.Frost, 2));
+        ice.Hide();
+        root.AddChild(spot);
+        root.AddChild(model);
+        root.AddChild(ice);
+        stage.AddChild(root);
+        return new Actor(key, root, model, spot, ice);
+    }
+
+    void ReleaseActor(Actor actor)
+    {
+        actor.Root.Hide();
+        if (!actorPool.TryGetValue(actor.Key, out var stack)) actorPool[actor.Key] = stack = new();
+        stack.Push(actor);
+    }
+
+    public void ResetActors()
+    {
+        foreach (var actor in actors.Values) ReleaseActor(actor);
+        foreach (var (body, _) in fallen) body.QueueFree();
+        actors.Clear();
+        fallen.Clear();
+    }
+
+    public void Fall(int id)
+    {
+        if (actors.Remove(id, out var actor))
+        {
+            actor.Shadow.Hide();
+            actor.Ice.Hide();
+            fallen.Add((actor.Root, 0));
+        }
+    }
+
+    static float Size(Enemy e) => e.Def.Key switch { "king" => 1.48f, "juggernaut" => 1.12f, "wisp" => 0.90f, _ => 0.86f };
+    static float Lift(Enemy e, float clock) => e.Flying ? 0.60f + 0.12f * Mathf.Sin(clock * 4 + e.Id) : 0.01f;
+    public static float EnemyHeight(Enemy e, float clock) =>
+        Size(e) * (e.Def.Key switch { "king" => 1.46f, "wisp" => 0.88f, "hollow" => 1.06f, _ => 1.22f }) + Lift(e, clock);
+
+    public static Vector3 EnemyAt(Enemy e, float alpha)
+    {
+        var p = FloorAt(e.PX, e.PY).Lerp(FloorAt(e.X, e.Y), alpha);
+        return p + new Vector3((e.Id * 7 % 5 - 2) * 0.047f, 0, (e.Id * 13 % 7 - 3) * 0.038f);
+    }
+
+    protected void UpdateActors(World? world, float alpha, float clock, float step, Vector2 shake)
+    {
+        camera.HOffset = shake.X;
+        camera.VOffset = shake.Y;
+        frame++;
+        if (world != null)
+            foreach (var e in world.Enemies)
+            {
+                if (!actors.TryGetValue(e.Id, out var actor))
+                    actors[e.Id] = actor = AcquireActor(e.Def.Key);
+                actor.Frame = frame;
+                var p = EnemyAt(e, alpha);
+                float size = Size(e);
+                float stride = e.Frozen == 0 && (e.Flying || e.X != e.PX || e.Y != e.PY) ? clock * (e.Flying ? 9 : 11) + e.Id * 1.95f : 0;
+                if (e.X != e.PX || e.Y != e.PY)
+                    actor.Angle = Mathf.Atan2(e.X - e.PX, e.Y - e.PY);
+                actor.Root.Position = p;
+                actor.Model.Position = new Vector3(0, Lift(e, clock) + Mathf.Abs(Mathf.Sin(stride)) * 0.049f, 0);
+                actor.Model.Rotation = new Vector3(0, actor.Angle, 0.10f * Mathf.Sin(stride));
+                float swing = Mathf.Sin(stride) * size;
+                var gait = new Vector3(Mathf.Sin(actor.Angle) * swing, swing, Mathf.Cos(actor.Angle) * swing);
+                if (actor.Gait != gait) { actor.Model.SetInstanceShaderParameter("gait", gait); actor.Gait = gait; }
+                actor.Model.Scale = Vector3.One * size;
+                actor.Shadow.Scale = Vector3.One * size;
+                // True 3D sculpted ice crystal prison encasing Frozen enemies!
+                actor.Ice.Visible = e.Frozen > 0;
+                if (e.Frozen > 0)
+                {
+                    actor.Ice.Position = new Vector3(0, Lift(e, clock) - 0.02f, 0);
+                    actor.Ice.Scale = Vector3.One * (size * 1.35f);
+                    actor.Ice.Rotation = new Vector3(0, e.Id * 1.3f, 0);
+                }
+                var tint = e.Frozen > 0 ? new Color("88d9ff") : e.RedHot ? new Color("ff9270") :
+                    e.Blighted > 0 ? new Color("b9cd81") : e.Chill > 0 ? new Color("bcdbfa") : Colors.White;
+                if (actor.Tint != tint) { actor.Model.SetInstanceShaderParameter("tint", tint); actor.Tint = tint; }
+            }
+        expired.Clear();
+        foreach (var (id, actor) in actors)
+            if (actor.Frame != frame) { ReleaseActor(actor); expired.Add(id); }
+        foreach (int id in expired) actors.Remove(id);
+        for (int i = fallen.Count - 1; i >= 0; i--)
+        {
+            var (model, age) = fallen[i];
+            age += step;
+            if (age >= 0.48f) { model.QueueFree(); fallen.RemoveAt(i); continue; }
+            model.Rotation = new Vector3(0, 0, age * 2.7f);
+            model.Scale = Vector3.One * (1 - age * 1.9f);
+            fallen[i] = (model, age);
+        }
+    }
+}

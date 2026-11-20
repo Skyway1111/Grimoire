@@ -4,7 +4,7 @@ using System.Linq;
 using Godot;
 using Grimoire;
 
-/// A tiny pixel painter over a Godot Image. Every sprite in the game is drawn with this, at startup.
+/// Pixel painter for HUD icons and encounter portraits.
 public sealed class Pix
 {
     public readonly Image Img;
@@ -92,16 +92,8 @@ public static class Noise
 public static class Pal
 {
     static Color[] R(params string[] h) => h.Select(x => new Color(x)).ToArray();
-    public static readonly Color[] Grass = R("17302f", "1c3836", "214140", "274a48", "2e5450", "365f59", "406a62");
-    public static readonly Color[] Blade = R("386a5c", "467d6a", "58927a");
-    public static readonly Color[] Stone = R("4b4b48", "5b5b57", "6b6b66", "7b7a75", "8b8a84", "9c9b94", "aeada5");
-    public static readonly Color Mortar = new("2b2d2d"), PathEdge = new("162022");
-    public static readonly Color[] Water = R("1b4d50", "21595b", "286667", "307373", "3c8381", "4d9592", "68aea8");
     public static readonly Color[] Ruin = R("30403f", "3d504f", "4c6261", "5d7675", "718b89", "88a29f", "a3bbb7");
-    public static readonly Color[] Moss = R("23463e", "2e594b", "3d6d59");
-    public static readonly Color[] Leaf = R("061a1b", "0a2325", "0e2d2e", "133837", "1a4341", "214f4b", "2a5d57", "366d64");
-    public static readonly Color[] Bark = R("1a130f", "2a1f18", "3b2c21");
-    public static readonly Color Ink = new("070a10"), Night = new("0a0f19");
+    public static readonly Color Ink = new("070a10");
 
     /// Signature colour per school: [dark, mid, light, core].
     public static readonly Color[][] School =
@@ -123,8 +115,7 @@ public static class Pal
     public static readonly Color[] SupportColor = [new("ffd27a"), new("ff6a6a"), new("8ad0ff"), new("9ae6a0"), new("e0a0ff"), new("ffe14d")];
 }
 
-/// Signed-distance icon shapes in [-1,1]² (y down), rasterised at any size: the same geometry is the
-/// 24px icon in the HUD and the 11px emblem on a tower.
+/// Signed-distance icon shapes in [-1,1]², rasterised for the HUD and Grimoire.
 public static class Sdf
 {
     static float Circle(Vector2 p, float x, float y, float r) => (p - new Vector2(x, y)).Length() - r;

@@ -1,53 +1,56 @@
 using System;
-using System.Collections.Generic;
-using System.Linq;
 using Godot;
 using Grimoire;
 
-/// Title and level select, over a living view of the causeway.
 public partial class Title : Control
 {
     public Action<string>? Pick;
-    WorldView view = null!;
-    SubViewportContainer holder = null!;
-    Control front = null!;
-    readonly System.Collections.Generic.List<Tile> cards = [];
+    readonly System.Collections.Generic.List<Tile> chapters = [];
+    Control ink = null!;
+    Button grimoire = null!, quit = null!;
     float clock;
+    SplatScene sculpture = null!;
+    bool turned;
+    float Left => Size.X * 0.069f;
+    const float MenuWidth = 556;
 
     public override void _Ready()
     {
         SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         Theme = Ui.Theme;
-        holder = new SubViewportContainer { Stretch = true, TextureFilter = TextureFilterEnum.Nearest, MouseFilter = MouseFilterEnum.Ignore };
-        AddChild(holder);
-        var vp = new SubViewport { Snap2DTransformsToPixel = true, Snap2DVerticesToPixel = true, CanvasItemDefaultTextureFilter = Viewport.DefaultCanvasItemTextureFilter.Nearest, UseHdr2D = true, OwnWorld3D = true };
-        holder.AddChild(vp);
-        vp.AddChild(new WorldEnvironment { Environment = new Godot.Environment { BackgroundMode = Godot.Environment.BGMode.Canvas, GlowEnabled = true, GlowIntensity = 0.8f, GlowHdrThreshold = 1.0f, GlowBlendMode = Godot.Environment.GlowBlendModeEnum.Additive } });
-        view = new WorldView();
-        vp.AddChild(view);
-        view.Load(Level.Load("1-4"));
-        var demo = new Board();
-        foreach (var (xy, s) in new[] { ((6, 2), "Tide+Storm"), ((16, 3), "Flame+Flame"), ((8, 5), "Iron"), ((15, 6), "Force"), ((6, 7), "Link"), ((13, 7), "Time"), ((6, 9), "Astral"), ((14, 9), "Frost"), ((11, 11), "Blight"), ((16, 11), "Storm") })
-            demo.Pedestals[xy.Item2 * 22 + xy.Item1] = Socket.Parse(s);
-        view.Board = demo;
+        SplatScene.Mount(this, sculpture = SplatScene.Reliquary());
+        GuiInput += e =>
+        {
+            if (e is InputEventMouseMotion m && (m.ButtonMask & (MouseButtonMask.Left | MouseButtonMask.Right | MouseButtonMask.Middle)) != 0)
+            {
+                sculpture.Orbit(m.Relative);
+                turned = true;
+                AcceptEvent();
+            }
+        };
 
-        front = new Control { MouseFilter = MouseFilterEnum.Ignore };
-        front.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
-        front.Draw += DrawFront;
-        AddChild(front);
+        ink = new Control { MouseFilter = MouseFilterEnum.Ignore };
+        ink.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        ink.Draw += Front;
+        AddChild(ink);
         foreach (var id in Level.All)
         {
+            int index = chapters.Count;
             var lv = Level.Load(id);
-            var t = new Tile { Click = () => Pick?.Invoke(id) };
-            t.Paint = c => Card(c, lv);
-            AddChild(t);
-            cards.Add(t);
+            var entry = new Tile {
+                Click = () => Pick?.Invoke(id), Paint = c => Chapter(c, lv, index),
+                TooltipText = lv.Hint ?? lv.Name
+            };
+            AddChild(entry);
+            chapters.Add(entry);
         }
         var modal = new Modal();
-        var book = Ui.Button("THE GRIMOIRE", () => modal.Open("grimoire", 1500, 900, global::Book.Build), 18);
-        var quit = Ui.Button("QUIT", () => GetTree().Quit(), 18);
-        book.Name = "book"; quit.Name = "quit";
-        AddChild(book); AddChild(quit); AddChild(modal);
+        grimoire = Ui.Button("Open Grimoire", () => modal.Open("grimoire", 1500, 900, Book.Build), 17);
+        quit = Ui.Button("Quit", () => GetTree().Quit(), 17);
+        grimoire.FocusMode = quit.FocusMode = FocusModeEnum.All;
+        AddChild(grimoire);
+        AddChild(quit);
+        AddChild(modal);
         Resized += Layout;
         Layout();
         Sfx.Music(true);
@@ -55,51 +58,67 @@ public partial class Title : Control
 
     void Layout()
     {
-        var s = Size;
-        int art = 22 * WorldView.T, artH = 13 * WorldView.T, k = (int)Math.Ceiling(Math.Max(s.X / art, s.Y / artH));
-        holder.StretchShrink = k;
-        holder.Size = new Vector2(art, artH) * k;
-        holder.Position = ((s - holder.Size) / 2).Floor();
-        float cw = 330, gap = 26, x0 = s.X / 2 - (cards.Count * cw + (cards.Count - 1) * gap) / 2;
-        for (int i = 0; i < cards.Count; i++) { cards[i].Position = new Vector2(x0 + i * (cw + gap), s.Y * 0.56f); cards[i].Size = new Vector2(cw, 230); }
-        var book = GetNode<Button>("book"); var quit = GetNode<Button>("quit");
-        book.Size = new Vector2(240, 50); quit.Size = new Vector2(140, 50);
-        book.Position = new Vector2(s.X / 2 - 200, s.Y * 0.56f + 270); quit.Position = new Vector2(s.X / 2 + 60, s.Y * 0.56f + 270);
+        for (int i = 0; i < chapters.Count; i++)
+        {
+            chapters[i].Position = new Vector2(Left, Size.Y * 0.475f + i * 66);
+            chapters[i].Size = new Vector2(MenuWidth, 60);
+        }
+        float footer = Size.Y * 0.475f + chapters.Count * 66 + 24;
+        grimoire.Position = new Vector2(Left, footer);
+        quit.Position = new Vector2(Left + 218, footer);
+        grimoire.Size = new Vector2(204, 49);
+        quit.Size = new Vector2(102, 49);
+        ink.QueueRedraw();
     }
 
-    public override void _Process(double dt) { clock += (float)dt; front.QueueRedraw(); }
-
-    void DrawFront()
+    public override void _Process(double dt)
     {
-        var s = Size;
-        front.DrawRect(new Rect2(Vector2.Zero, s), new Color(0.02f, 0.03f, 0.06f, 0.55f));
-        for (int i = 0; i < 12; i++) front.DrawRect(new Rect2(0, s.Y - (i + 1) * 30, s.X, 30), new Color(0.02f, 0.03f, 0.06f, 0.05f * (12 - i)));
-        var c = new Vector2(s.X / 2, s.Y * 0.2f);
-        Ui.Halo(front, c, 260, new Color(0.9f, 0.7f, 0.3f, 0.08f));
-        Play.Sigil(front, c, 52, clock * 4);
-        front.DrawString(Ui.Cinzel, new Vector2(0, c.Y + 102), "P R O J E C T", HorizontalAlignment.Center, s.X, 22, Ui.TextDim);
-        front.DrawString(Ui.CinzelBold, new Vector2(0, c.Y + 190), "GRIMOIRE", HorizontalAlignment.Center, s.X, 104, Ui.Text);
-        Ui.Rule(front, new Vector2(s.X / 2 - 320, c.Y + 222), new Vector2(s.X / 2 + 320, c.Y + 222), Ui.Gold);
-        front.DrawString(Ui.Italic, new Vector2(0, c.Y + 262), "Ten schools of magic. Fifteen laws between them. Learn them, and hold the causeway.", HorizontalAlignment.Center, s.X, 26, Ui.TextDim);
-        front.DrawString(Ui.Cinzel, new Vector2(0, s.Y * 0.56f - 22), "ACT I  ·  THE DROWNED VALE", HorizontalAlignment.Center, s.X, 18, Ui.Gold);
+        clock += (float)dt;
+        if (!turned) sculpture.Orbit(new Vector2((float)dt * 2.1f * Mathf.Cos(clock * 0.065f), 0));
+        ink.QueueRedraw();
     }
 
-    static readonly string[] Numerals = ["I", "II", "III", "IV", "V", "VI"];
-
-    void Card(Tile c, Level lv)
+    void Wash(Rect2 r, Color a, Color b, bool vertical = false)
     {
-        int i = cards.IndexOf(c);
-        var r = new Rect2(Vector2.Zero, c.Size);
-        c.DrawRect(r, new Color(0.05f, 0.075f, 0.13f, 0.92f).Lerp(new Color(0.09f, 0.13f, 0.22f, 0.95f), c.Hot));
-        c.DrawRect(r.Grow(-0.5f), Ui.GoldDim.Lerp(Ui.GoldBright, c.Hot), false, 1);
-        c.DrawRect(r.Grow(-4.5f), Ui.GoldDim with { A = 0.35f }, false, 1);
-        Ui.Halo(c, new Vector2(c.Size.X / 2, 54), 70, new Color(0.9f, 0.7f, 0.3f, 0.1f * c.Hot));
-        c.DrawString(Ui.CinzelBold, new Vector2(0, 66), Numerals[Math.Min(i, 5)], HorizontalAlignment.Center, c.Size.X, 44, Ui.Gold.Lerp(Ui.GoldBright, c.Hot));
-        c.DrawString(Ui.CinzelBold, new Vector2(0, 112), lv.Name.ToUpperInvariant(), HorizontalAlignment.Center, c.Size.X, 21, Ui.Text);
-        Ui.Rule(c, new Vector2(40, 132), new Vector2(c.Size.X - 40, 132), Ui.GoldDim);
-        c.DrawString(Ui.Italic, new Vector2(0, 164), $"{lv.Waves.Length} waves · {lv.Gold} gold · {lv.Lives} lives", HorizontalAlignment.Center, c.Size.X, 20, Ui.TextDim);
-        var best = Save.D.Best.GetValueOrDefault(lv.Id);
-        string line = best == null ? "Unconquered" : $"Best: {best.Gold}g · {Content.Sec(best.Ticks)} · {best.Footprint} tiles";
-        c.DrawString(Ui.Cinzel, new Vector2(0, 200), line.ToUpperInvariant(), HorizontalAlignment.Center, c.Size.X, 13, best == null ? Ui.Muted : Ui.Good);
+        ink.DrawPolygon([r.Position, new Vector2(r.End.X, r.Position.Y), r.End, new Vector2(r.Position.X, r.End.Y)],
+            vertical ? [a, a, b, b] : [a, b, b, a]);
+    }
+
+    void Front()
+    {
+        var s = Size;
+        var night = new Color("07101a");
+        float fadeAt = Mathf.Max(s.X * 0.40f, Left + MenuWidth);
+        ink.DrawRect(new Rect2(0, 0, fadeAt, s.Y), night);
+        Wash(new Rect2(fadeAt, 0, s.X * 0.20f, s.Y), night, night with { A = 0 });
+        Wash(new Rect2(fadeAt, 0, s.X - fadeAt, s.Y * 0.29f), night with { A = 0.75f }, night with { A = 0 }, true);
+        Wash(new Rect2(fadeAt, s.Y * 0.77f, s.X - fadeAt, s.Y * 0.23f), night with { A = 0 }, night with { A = 0.91f }, true);
+        var edge = new Rect2(25, 24, s.X - 50, s.Y - 48);
+        ink.DrawRect(edge, Ui.Gold with { A = 0.38f }, false, 1);
+        foreach (var p in new[] { edge.Position, new Vector2(edge.End.X, edge.Position.Y), edge.End, new Vector2(edge.Position.X, edge.End.Y) })
+            Ui.Star(ink, p, 5, Ui.Gold);
+
+        float header = s.Y * 0.18f;
+        Play.Sigil(ink, new Vector2(Left + 28, header - 29), 28, clock * 0.45f);
+        ink.DrawString(Ui.Cinzel, new Vector2(Left + 78, header - 22), "P R O J E C T", fontSize: 22, modulate: Ui.Gold);
+        ink.DrawString(Ui.CinzelBold, new Vector2(Left - 5, header + 79), "Grimoire", fontSize: 103, modulate: Ui.Text);
+        ink.DrawLine(new Vector2(Left, header + 109), new Vector2(Left + MenuWidth, header + 109), Ui.GoldDim, 1);
+        ink.DrawString(Ui.Italic, new Vector2(Left, header + 151), "Combine spells. Hold the causeway.", fontSize: 34, modulate: Ui.Text);
+        ink.DrawString(Ui.CinzelBold, new Vector2(Left, s.Y * 0.475f - 16), "Act I    The Drowned Vale", fontSize: 19, modulate: Ui.GoldBright);
+
+    }
+
+    static void Chapter(Tile tile, Level lv, int index)
+    {
+        float h = tile.Hot, w = tile.Size.X;
+        tile.DrawRect(new Rect2(Vector2.Zero, tile.Size), new Color("0e1c29").Lerp(new Color("203746"), h));
+        tile.DrawRect(new Rect2(0, 0, 2, tile.Size.Y), Ui.GoldDim.Lerp(Ui.GoldBright, h));
+        tile.DrawLine(new Vector2(58, 12), new Vector2(58, tile.Size.Y - 12), Ui.GoldDim with { A = 0.8f });
+        tile.DrawString(Ui.CinzelBold, new Vector2(2, 37), Play.Roman(index + 1), HorizontalAlignment.Center, 56, 20, Ui.GoldBright);
+        tile.DrawString(Ui.CinzelBold, new Vector2(74, 37), lv.Name, fontSize: 21, modulate: Ui.Text);
+        string stat = Save.D.Best.ContainsKey(lv.Id) ? "Cleared" : $"{lv.Waves.Length} waves";
+        tile.DrawString(Ui.Italic, new Vector2(w - 142, 37), stat, HorizontalAlignment.Right, 105, 22, Ui.TextDim);
+        var x = w - 23;
+        tile.DrawPolyline([new(x - 3, 25), new(x + 2, 30), new(x - 3, 35)], Ui.Gold.Lerp(Ui.GoldBright, h), 1.4f, true);
     }
 }
