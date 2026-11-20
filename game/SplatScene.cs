@@ -242,12 +242,13 @@ public partial class SplatScene : Node3D
         for (int i = 0, j = 0; i < splats.Count; i++)
         {
             var (t, c) = splats[i];
-            WriteInstance(data, j, t.Basis, t.Origin, c);
+            // Actors are sculpted for a darker night than the world is lit for.
+            WriteInstance(data, j, t.Basis, t.Origin, creature && c.A != 3 ? c with { G = c.G * 0.8f } : c);
             if (creature)
             {
                 var p = t.Origin;
                 float side = Mathf.Sign(p.X);
-                float leg = Mathf.Clamp((0.56f - p.Y) / 0.46f, 0, 1);
+                float leg = Mathf.Clamp((0.56f - p.Y) / 0.46f, 0, 1) * (1 - Mathf.SmoothStep(0.26f, 0.34f, Mathf.Abs(p.X)));
                 float arm = Mathf.SmoothStep(0.20f, 0.32f, Mathf.Abs(p.X)) * Mathf.Clamp((0.87f - p.Y) / 0.41f, 0, 1);
                 data[j + 16] = flying ? 0 : side * (0.20f * leg - 0.16f * arm);
                 data[j + 17] = flying ? 0 : side * leg * 0.13f;
