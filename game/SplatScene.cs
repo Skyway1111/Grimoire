@@ -27,7 +27,7 @@ public partial class SplatScene : Node3D
     }
 
     // Art grid rows for the whole window; each art pixel is a whole number of physical pixels.
-    const float ArtRows = 540;
+    const float ArtRows = 1000;
     float pixelScale = 1;
 
     /// Renders the scene at art resolution inside host and enlarges it with nearest filtering.
