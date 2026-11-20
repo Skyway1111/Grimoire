@@ -184,7 +184,7 @@ function block(s, center, half, mat = slate, options = {}) {
 }
 
 const kit = { K, bake, block, material, metal, glow, TAU, upright, rotX, rotY, rotZ, mul3, arcPts, slate, darkStone, road, soil, moss, pine, canopy, vesperLeaf, bark, darkIron, silver, bronze, obsidian, gold, ghost, moon, ember, toxic, crimson, bone, blue, enamel, dark };
-for (const part of ['terrain', 'landmarks', 'towers', 'actors']) require(`./${part}.cjs`)(kit);
+for (const part of ['terrain', 'flora', 'landmarks', 'towers', 'actors']) require(`./${part}.cjs`)(kit);
 
 const header = [Buffer.from('INK2'), Buffer.from([ramps.length])];
 for (const { kind, list } of ramps) header.push(Buffer.from([list.length, kind, ...list.flatMap(h => [h >> 16, (h >> 8) & 255, h & 255])]));
