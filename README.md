@@ -6,6 +6,8 @@ Open `game/project.godot` in Godot 4.7.2 .NET and press **F5**. The game opens m
 
 Use **1–0** to choose a school and click a glowing pad to raise a pedestal. Choose another school and click the pedestal to infuse it. A matching school unlocks Mastery. Click a pedestal to inspect its slots or right-click to sell it.
 
+A tower reads at a glance: the crest and its rim are the carrier, the lesser crest at its shoulder and the plinth's rim are the infusion, and the two seals beside the plinth are its supports (a faint ring with a plus is an open socket). Hover a tower for the same in HUD icons.
+
 Press **Space** to begin, **R** to rewind, **P** to pause, **F** to cycle speed, and **G** to open the Grimoire.
 
 Drag with the right or middle mouse button to orbit the battlefield. Hold **Shift** while dragging to pan. Scroll to zoom toward the pointer. Press **Home** to frame the whole island.

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Godot;
 using Grimoire;
 
@@ -110,14 +111,16 @@ public partial class Title : Control
 
     static void Chapter(Tile tile, Level lv, int index)
     {
+        // The first level not yet held is where to go next.
+        bool cleared = Save.D.Best.TryGetValue(lv.Id, out var best), next = !cleared && Level.All.FirstOrDefault(id => !Save.D.Best.ContainsKey(id)) == lv.Id;
         float h = tile.Hot, w = tile.Size.X;
         tile.DrawRect(new Rect2(Vector2.Zero, tile.Size), new Color("0e1c29").Lerp(new Color("203746"), h));
-        tile.DrawRect(new Rect2(0, 0, 2, tile.Size.Y), Ui.GoldDim.Lerp(Ui.GoldBright, h));
+        tile.DrawRect(new Rect2(0, 0, next ? 4 : 2, tile.Size.Y), next ? Ui.GoldBright : Ui.GoldDim.Lerp(Ui.GoldBright, h));
         tile.DrawLine(new Vector2(58, 12), new Vector2(58, tile.Size.Y - 12), Ui.GoldDim with { A = 0.8f });
         tile.DrawString(Ui.CinzelBold, new Vector2(2, 37), Play.Roman(index + 1), HorizontalAlignment.Center, 56, 20, Ui.GoldBright);
         tile.DrawString(Ui.CinzelBold, new Vector2(74, 37), lv.Name, fontSize: 21, modulate: Ui.Text);
-        string stat = Save.D.Best.ContainsKey(lv.Id) ? "Cleared" : $"{lv.Waves.Length} waves";
-        tile.DrawString(Ui.Italic, new Vector2(w - 142, 37), stat, HorizontalAlignment.Right, 105, 22, Ui.TextDim);
+        string stat = cleared ? $"Held · {best!.Gold} gold" : next ? "Begin here" : $"{lv.Waves.Length} waves";
+        tile.DrawString(Ui.Italic, new Vector2(w - 262, 37), stat, HorizontalAlignment.Right, 225, 22, cleared ? Ui.Good : next ? Ui.GoldBright : Ui.TextDim);
         var x = w - 23;
         tile.DrawPolyline([new(x - 3, 25), new(x + 2, 30), new(x - 3, 35)], Ui.Gold.Lerp(Ui.GoldBright, h), 1.4f, true);
     }

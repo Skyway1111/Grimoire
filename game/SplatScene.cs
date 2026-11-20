@@ -839,6 +839,13 @@ public partial class SplatScene : Node3D
         if (preview != null) preview.Position = Tile(tile) + Vector3.Up * 1.18f;
     }
 
+    protected Vector3 CamRight => camera.GlobalBasis.X;
+    protected Vector3 CamUp => camera.GlobalBasis.Y;
+    protected Vector3 CamBack => camera.GlobalBasis.Z;
+    /// The infusion crest keeps station at the viewer's upper right of the carrier, wherever the camera orbits.
+    protected Vector3 InfusionAt(int tile, float clock) =>
+        Tile(tile) + new Vector3(0, 1.78f + 0.05f * Mathf.Sin(clock * 1.9f + tile), -0.06f) + CamRight * 0.56f + CamBack * 0.2f;
+
     protected virtual void PedestalChanged(int tile, Socket? socket) { }
     protected void UpdateBoard(Board board, float clock)
     {
@@ -849,13 +856,15 @@ public partial class SplatScene : Node3D
                 tower?.Root.QueueFree();
                 var root = new Node3D { Name = $"Pedestal_{t}", Position = Tile(t) };
                 stage.AddChild(root);
+                // Crest and its rim say the carrier; the plinth's rim and the lesser crest say the infusion.
                 var glow = Pal.Glow(socket.Carrier, 1.5f);
                 var plinth = Model("plinth");
                 root.AddChild(plinth);
-                Outline(plinth, glow);
+                Outline(plinth, socket.Hybrid ? Pal.Glow(socket.Infusion!.Value, 1.5f) : glow);
                 var focus = Focus(root, socket.Carrier, socket.Resonant ? 1.18f : 0.98f);
                 Outline(focus, glow);
-                var infusion = socket.Hybrid ? Focus(root, socket.Infusion!.Value, 0.48f) : null;
+                var infusion = socket.Hybrid ? Focus(root, socket.Infusion!.Value, 0.52f) : null;
+                if (infusion != null) Outline(infusion, Pal.Glow(socket.Infusion!.Value, 1.5f));
                 MultiMeshInstance3D? halo = null;
                 if (socket.Resonant)
                 {
@@ -874,8 +883,8 @@ public partial class SplatScene : Node3D
             tower.Focus.Rotation = new Vector3(0.08f * Mathf.Sin(phase * 0.5f), yaw + Mathf.Sin(phase * 0.45f) * 0.32f, Mathf.Sin(phase * 0.8f) * 0.05f);
             if (tower.Infusion is { } rune)
             {
-                rune.Position = new Vector3(Mathf.Cos(phase * 1.18f) * 0.68f, 1.56f + hover, Mathf.Sin(phase * 1.18f) * 0.52f);
-                rune.Rotation = new Vector3(0.22f, phase * 1.1f, 0);
+                rune.Position = InfusionAt(t, clock) - tower.Root.Position;
+                rune.Rotation = new Vector3(0, yaw + Mathf.Sin(phase * 0.45f + 1) * 0.2f, 0);
             }
             if (tower.Halo is { } ring)
             {

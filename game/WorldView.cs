@@ -321,9 +321,16 @@ public partial class WorldView : SplatScene
                     var q = p + Up(1.25f + 0.85f * k) + Radial(i * 2.4f + t + clock * 0.6f) * (0.30f - 0.12f * k);
                     ink.Dot(q, 0.016f * (1 - k) + 0.005f, I(s.Carrier, 0.95f - 0.5f * k, 2 * Mathf.Sin(k * Mathf.Pi)));
                 }
-                var orbit = Radial(clock * 0.65f + t) * 0.37f;
-                if (s.A is { } first) Gem(p + Up(0.46f) + orbit, SupportRamp[(int)first]);
-                if (s.B is { } second) Gem(p + Up(0.46f) - orbit, SupportRamp[(int)second]);
+                if (s.Hybrid)
+                    for (int i = 0; i < 6; i++)
+                    {
+                        // The infusion pours into the carrier.
+                        float k = Mathf.PosMod(clock * 0.9f + i / 6f, 1);
+                        var from = InfusionAt(t, clock);
+                        ink.Dot(from.Lerp(p + Up(1.44f), k) + Up(0.10f * Mathf.Sin(k * Mathf.Pi)), 0.016f * (1 - 0.5f * k), I(s.Infusion!.Value, 0.9f - 0.3f * k));
+                    }
+                Seal(p, -1, s.A, World == null);
+                Seal(p, 1, s.B, World == null);
             }
             else
             {
@@ -387,11 +394,40 @@ public partial class WorldView : SplatScene
         }
     }
 
-    // Support gem: a faceted pip with a bright heart.
-    void Gem(Vector3 p, Ramp ramp)
+    // Glyph strokes per support in a unit square, drawn to match the HUD icons.
+    static readonly float[][] SealGlyph =
+    [
+        [-.6f, .6f, -.05f, 0, -.05f, 0, -.6f, -.6f, .05f, .6f, .6f, 0, .6f, 0, .05f, -.6f],
+        [.2f, .75f, -.3f, .05f, -.3f, .05f, .25f, .05f, .25f, .05f, -.2f, -.75f],
+        [-.75f, 0, -.3f, 0, .3f, 0, .75f, 0, 0, .75f, 0, .3f, 0, -.3f, 0, -.75f],
+        [0, .8f, -.38f, -.15f, 0, .8f, .38f, -.15f, -.38f, -.15f, -.2f, -.6f, -.2f, -.6f, .2f, -.6f, .2f, -.6f, .38f, -.15f],
+        [0, -.8f, 0, 0, 0, 0, -.6f, .7f, 0, 0, 0, .8f, 0, 0, .6f, .7f],
+        [-.75f, 0, .75f, 0, 0, -.75f, 0, .75f, -.5f, -.5f, .5f, .5f, -.5f, .5f, .5f, -.5f],
+    ];
+
+    // A support socket hung at the viewer's left or right of the plinth: a dark seal ringed in the support's color
+    // and cut with its glyph; an empty socket shows as a faint ring while the board can still be edited.
+    void Seal(Vector3 plinth, int side, Support? support, bool showEmpty)
     {
-        ink.Ellipsoid(p, new Vector3(0.034f, 0.046f, 0.034f), I(ramp, 0.62f));
-        ink.Dot(p + new Vector3(-0.008f, 0.012f, 0.01f), 0.014f, I(ramp, 0.99f));
+        if (support == null && !showEmpty) return;
+        var c = plinth + Up(0.56f) + CamRight * (side * 0.50f) + CamBack * 0.5f;
+        const float r = 0.15f;
+        Vector3 At(float x, float y) => c + (CamRight * x + CamUp * y) * r;
+        var ramp = support is { } s ? SupportRamp[(int)s] : Ramp.Link;
+        var rim = I(ramp, support == null ? 0.85f : 0.72f);
+        for (int i = 0; i < 12; i += support == null ? 2 : 1)
+            ink.Stroke(At(Mathf.Cos(i * Mathf.Tau / 12), Mathf.Sin(i * Mathf.Tau / 12)), At(Mathf.Cos((i + 1) * Mathf.Tau / 12), Mathf.Sin((i + 1) * Mathf.Tau / 12)), 0.012f, rim);
+        if (support is not { } kind)
+        {
+            ink.Stroke(At(-0.4f, 0), At(0.4f, 0), 0.010f, rim);
+            ink.Stroke(At(0, -0.4f), At(0, 0.4f), 0.010f, rim);
+            return;
+        }
+        ink.Disc(c - CamBack * 0.02f, CamBack, r * 0.62f, I(Ramp.Shade, 0.9f));
+        var g = SealGlyph[(int)kind];
+        for (int i = 0; i < g.Length; i += 4)
+            ink.Stroke(At(g[i], g[i + 1]) + CamBack * 0.02f, At(g[i + 2], g[i + 3]) + CamBack * 0.02f, 0.011f, I(ramp, 0.97f));
+        if (kind == Support.Amplify) ink.Dot(c + CamBack * 0.02f, 0.016f, I(ramp, 0.97f));
     }
 
     void Range(int t, int range, School school, bool selected)
