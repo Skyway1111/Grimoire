@@ -367,7 +367,7 @@ public partial class WorldView : SplatScene
             bool goal = level.Map[t] == Terrain.Goal;
             var c = goal ? new Color(1.0f, 0.62f, 0.16f) : new Color(0.42f, 0.18f, 1.0f);
             var p = Tile(t);
-            AddLight(p + Up(1.1f), goal ? 6.2f : 5.2f, c, goal ? 1.20f : 1.05f, 5.0f);
+            AddLight(p + Up(goal ? 1.6f : 1.3f), goal ? 5.6f : 4.8f, c, goal ? 0.9f : 0.8f, 5.0f);
             light.Ellipsoid(p + Up(0.10f), new Vector3(0.84f, 0.018f, 0.94f), c with { A = 0.08f });
             for (int i = 0; i < 18; i++)
             {

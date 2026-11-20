@@ -242,8 +242,7 @@ public partial class SplatScene : Node3D
         for (int i = 0, j = 0; i < splats.Count; i++)
         {
             var (t, c) = splats[i];
-            // Actors are sculpted for a darker night than the world is lit for.
-            WriteInstance(data, j, t.Basis, t.Origin, creature && c.A != 3 ? c with { G = c.G * 0.8f } : c);
+            WriteInstance(data, j, t.Basis, t.Origin, c);
             if (creature)
             {
                 var p = t.Origin;
@@ -286,7 +285,7 @@ public partial class SplatScene : Node3D
     static void Stamp(List<Splat> target, string key, Transform3D matrix, float shade)
     {
         foreach (var s in Catalog[key])
-            target.Add(new Splat(matrix * s.Transform, s.Color with { G = s.Color.G * shade }));
+            target.Add(new Splat(matrix * s.Transform, s.Color with { G = Mathf.Min(0.999f, s.Color.G * shade) }));
     }
 
     static void Stamp(List<Splat> target, string key, Vector3 at, Vector3 scale, float yaw = 0, float shade = 1f) =>
@@ -542,8 +541,10 @@ public partial class SplatScene : Node3D
             if (Mathf.Pow(dx, 4) + Mathf.Pow(dz, 4) > 0.59f + 0.52f * Noise.Value(x, z, 2.7f, 81))
                 terrain[i] = 'w';
         }
+        bool sunkenHead = false;
         char At(int x, int y) => x >= 0 && y >= 0 && x < lv.W && y < lv.H ? terrain[y * lv.W + x] : 'w';
         bool Road(int x, int y) => At(x, y) is '.' or '~' or 'S' or 'G';
+        Vector3? Lane(int x, int y) => Road(x + 1, y) ? Vector3.Right : Road(x - 1, y) ? Vector3.Left : Road(x, y + 1) ? Vector3.Back : Road(x, y - 1) ? Vector3.Forward : null;
         for (int y = 0; y < lv.H; y++)
             for (int x = 0; x < lv.W; x++)
             {
@@ -558,19 +559,24 @@ public partial class SplatScene : Node3D
                 if (tile == 'w')
                 {
                     if (Roll() < 0.46f) Stamp(ink, "lilies", p with { Y = -0.455f }, 0.75f + 0.42f * Roll(), yaw, moody);
+                    if (!sunkenHead && Roll() < 0.1f && At(x, y - 1) != 'w' && At(x, y + 1) == 'w')
+                    {
+                        sunkenHead = true;
+                        Stamp(ink, "colossus_head", p with { Y = -0.62f }, 1.15f, 0.5f + yaw);
+                    }
                     continue;
                 }
                 if (lane)
                 {
                     var rotation = new Basis(Vector3.Up, random.Next(4) * Mathf.Pi / 2);
                     var transform = new Transform3D(rotation, p);
-                    Stamp(ink, "road" + variant, transform, moody + 0.065f);
+                    Stamp(ink, "road" + variant, transform, moody * 1.22f);
                     if (!Road(x, y + 1)) Stamp(ink, "kerb", p + new Vector3(0, 0, 0.495f), 1, 0, moody);
                     if (!Road(x, y - 1)) Stamp(ink, "kerb", p + new Vector3(0, 0, -0.495f), 1, Mathf.Pi, moody * 0.87f);
                     if (!Road(x + 1, y)) Stamp(ink, "kerb", p + new Vector3(0.495f, 0, 0), 1, Mathf.Pi / 2, moody);
                     if (!Road(x - 1, y)) Stamp(ink, "kerb", p + new Vector3(-0.495f, 0, 0), 1, -Mathf.Pi / 2, moody * 0.9f);
                 }
-                else Stamp(ink, "bank" + variant, p, new Vector3(1, 1, 0.88f), random.Next(2) * Mathf.Pi, moody);
+                else Stamp(ink, "bank" + variant, p, new Vector3(1, 1, 0.88f), random.Next(2) * Mathf.Pi, moody * 1.25f);
                 if (At(x, y + 1) == 'w') Stamp(ink, "shore", p + new Vector3(0, 0, 0.46f), 1, 0, 0.88f);
                 if (At(x, y - 1) == 'w') Stamp(ink, "shore", p + new Vector3(0, 0, -0.46f), 1, Mathf.Pi, 0.82f);
                 if (At(x - 1, y) == 'w') Stamp(ink, "shore", p + new Vector3(-0.49f, 0, 0), 1, -Mathf.Pi / 2, 0.85f);
@@ -580,13 +586,20 @@ public partial class SplatScene : Node3D
                     case 'o':
                         Stamp(ink, "pad", p); break;
                     case 'I':
-                        Stamp(ink, "pillar", p with { Y = -0.06f }, Road(x, y - 1) ? 0.55f : 0.88f, yaw);
+                        Stamp(ink, variant == 0 ? "obelisk" : "pillar", p with { Y = -0.06f }, (Road(x, y - 1) ? 0.55f : 0.88f) * (variant == 0 ? 0.8f : 1), yaw);
                         break;
                     case 'R':
-                        Stamp(ink, "ruin", p with { Y = -0.10f }, Road(x, y - 1) ? 0.51f : 0.72f, yaw);
+                        if (variant == 0 && Lane(x, y) is { } facing)
+                        {
+                            Stamp(ink, "shrine", p with { Y = -0.08f }, 0.72f, Mathf.Atan2(facing.X, facing.Z));
+                            lamps.Add(p + Vector3.Up * 0.3f + facing * 0.3f);
+                        }
+                        else if (variant == 1) Stamp(ink, "sarcophagus", p with { Y = -0.08f }, 0.6f, yaw * 2);
+                        else Stamp(ink, "ruin", p with { Y = -0.10f }, Road(x, y - 1) ? 0.51f : 0.72f, yaw);
                         break;
                     case 'H':
                         Stamp(ink, "drake", p with { Y = -0.08f }, 0.65f, 0.25f);
+                        lamps.Add(p + new Vector3(0.1f, 0.25f, 0.55f));
                         break;
                     case 'T':
                         if (Roll() < 0.84f)
@@ -594,7 +607,8 @@ public partial class SplatScene : Node3D
                             bool nearLane = false;
                             for (int j = -2; j <= 2; j++)
                                 for (int i = -2; i <= 2; i++)
-                                    if (i * i + j * j <= 5 && (Road(x + i, y + j) || At(x + i, y + j) is 'o' or 'H')) nearLane = true;
+                                    if (i * i + j * j <= 5 && (Road(x + i, y + j) || At(x + i, y + j) == 'o')) nearLane = true;
+                            if (Enumerable.Range(0, 9).Any(n => At(x + n % 3 - 1, y + n / 3 - 1) == 'H')) break;
                             var offset = new Vector3((Roll() - 0.5f) * 0.57f, -0.10f, (Roll() - 0.5f) * 0.52f);
                             float treeSize = nearLane ? 0.32f + Roll() * 0.30f : 0.70f + Roll() * 0.43f;
                             string species = nearLane && variant < 3 ? "cypress" : variant == 4 && Roll() < 0.6f ? "vesper" : variant == 3 && Roll() < 0.4f ? "emberleaf" : variant < 3 ? "alder" : "spiretree";
@@ -610,8 +624,7 @@ public partial class SplatScene : Node3D
                         Portal(stage, iris, 1.02f * size, gateYaw, tile == 'G' ? Ramp.Astral : Ramp.Rift, tile == 'G' ? 0.28f : -0.35f);
                         break;
                     case '#':
-                        var side = Road(x + 1, y) ? Vector3.Right : Road(x - 1, y) ? Vector3.Left : Road(x, y + 1) ? Vector3.Back : Road(x, y - 1) ? Vector3.Forward : Vector3.Zero;
-                        if (side != Vector3.Zero && (x * 7 + y * 5) % 5 == 0)
+                        if (Lane(x, y) is { } side && (x * 7 + y * 5) % 5 == 0)
                         {
                             var at = p + side * 0.34f + new Vector3(0, -0.06f, 0);
                             Stamp(ink, "lantern", at, 0.82f, yaw, moody);

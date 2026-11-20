@@ -10,7 +10,7 @@ uniform sampler2D palette : source_color, filter_nearest;
 uniform vec4 u_light_pos[16]; // xyz = world pos, w = 1 / radius
 uniform vec4 u_light_col[16]; // rgb = linear color, a = intensity
 uniform int u_light_count = 0;
-uniform float u_night = 0.82;
+uniform float u_night = 0.66;
 uniform vec4 u_island = vec4(11.0, 6.5, 0.09, 0.15); // xz center, 1 / radii: darkness gathers outside
 uniform float u_dither = 0.5;
 uniform vec3 u_lamp = vec3(1.0, 0.52, 0.18);
