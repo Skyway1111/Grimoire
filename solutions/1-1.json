@@ -1,1 +1,1 @@
-[ { "wave": 1, "pedestals": { "3,2": "Tide", "7,2": "Storm" } }, { "wave": 2, "pedestals": { "3,2": "Tide", "7,2": "Storm", "4,4": "Storm" } }, { "wave": 3, "pedestals": { "3,2": "Tide", "7,2": "Storm", "4,4": "Storm", "12,4": "Tide" } } ]
+[ { "wave": 1, "pedestals": { "6,7": "Iron+Frost/Split" } }, { "wave": 3, "pedestals": { "6,7": "Iron+Frost/Split", "10,7": "Tide+Link/Lingering" } } ]

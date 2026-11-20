@@ -2,20 +2,38 @@ using System.Text.Json;
 
 namespace Grimoire;
 
-/// What sits on a pedestal: Carrier alone (pure), Carrier+Infusion (hybrid), or Carrier+Carrier (resonant).
-public sealed record Socket(School Carrier, School? Infusion = null)
+/// What sits on a pedestal: Carrier alone (pure), Carrier+Infusion (hybrid), or Carrier+Carrier (resonant), plus up to two supports.
+public sealed record Socket(School Carrier, School? Infusion = null, Support? A = null, Support? B = null)
 {
     public bool Resonant => Infusion == Carrier;
     public bool Hybrid => Infusion is { } i && i != Carrier;
-    public int Cost => Content.PedestalCost + Carrier.Def().Cost + (Infusion?.Def().Cost ?? 0);
-    public override string ToString() => Infusion is { } i ? $"{Carrier}+{i}" : $"{Carrier}";
+    public bool Has(Support s) => A == s || B == s;
+    public IEnumerable<Support> Supports => new[] { A, B }.OfType<Support>();
+    public int Cost => Content.PedestalCost + Carrier.Def().Cost + (Infusion?.Def().Cost ?? 0) + Supports.Sum(s => s.Def().Cost);
+    public bool Aimed => Carrier.Def().Delivery is not (Delivery.Cone or Delivery.Nova or Delivery.Well);
+
+    static int Pct(int v, params (bool On, int Pct)[] mods) => mods.Where(m => m.On).Aggregate(v, (a, m) => a * m.Pct / 100);
+    public int Cooldown => Math.Max(2, Pct(Carrier.Def().Cooldown, (Hybrid, Content.HybridCooldownPct), (Has(Support.Rapid), 50),
+        (Has(Support.Overcharge), 200), (Has(Support.Amplify), Content.AmplifyCdPct), (Has(Support.Trigger), Content.TriggerCdPct)));
+    public int Potency => Pct(100, (Hybrid, Content.HybridPotency), (Has(Support.Rapid), 50), (Has(Support.Overcharge), 250));
+    public int Area => Has(Support.Amplify) ? Content.Tile : 0;
+    public int Range => Carrier.Def().Range + (Carrier.Def().Delivery is Delivery.Cone or Delivery.Nova ? Area : 0);
+    public int Linger => Has(Support.Lingering) ? 200 : 100;
+    public int Targets => Has(Support.Split) ? 3 : 1;
+
+    public override string ToString() => (Infusion is { } i ? $"{Carrier}+{i}" : $"{Carrier}") + string.Concat(Supports.Select(s => $"/{s}"));
     public static Socket Parse(string s)
     {
-        var p = s.Split('+').Select(x => Enum.Parse<School>(x.Trim(), true)).ToArray();
-        return new(p[0], p.Length > 1 ? p[1] : null);
+        var parts = s.Split('/');
+        var p = parts[0].Split('+').Select(x => Enum.Parse<School>(x.Trim(), true)).ToArray();
+        var sup = parts.Skip(1).Select(x => Enum.Parse<Support>(x.Trim(), true)).ToArray();
+        return new(p[0], p.Length > 1 ? p[1] : null, sup.Length > 0 ? sup[0] : null, sup.Length > 1 ? sup[1] : null);
     }
 
-    /// Every socket buildable from these schools: pure, resonant, and ordered hybrids.
+    /// Null if this socket is well-formed, else why not.
+    public string? Error => A != null && A == B ? "a support can only be socketed once" : Has(Support.Split) && !Aimed ? $"Split needs an aimed spell, not a {Carrier.Def().Delivery}" : null;
+
+    /// Every spell pairing buildable from these schools: pure, resonant, and ordered hybrids (no supports).
     public static IEnumerable<Socket> All(School[] schools) =>
         schools.SelectMany(a => schools.Select(b => new Socket(a, b)).Prepend(new Socket(a)));
 }
@@ -44,6 +62,7 @@ public sealed class Board
         {
             if (lv.Map[t] != Terrain.Pad) return $"pedestal at {Xy(lv, t)} is not on a pad";
             if (!lv.Spells.Contains(s.Carrier) || s.Infusion is { } i && !lv.Spells.Contains(i)) return $"{s} not available here";
+            if (s.Error is { } e) return $"{s}: {e}";
         }
         foreach (int t in Walls.Concat(Conduits))
             if (lv.Map[t] != Terrain.Floor) return $"apparatus at {Xy(lv, t)} is not on open floor";

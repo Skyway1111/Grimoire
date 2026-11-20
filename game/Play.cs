@@ -1,0 +1,1054 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Godot;
+using Grimoire;
+
+/// One level: prep → run → (retry | next wave). Owns the HUD around the map. All rules live in the sim.
+public partial class Play : Control
+{
+    public Action? Exit;
+    public Action<string>? Next;
+
+    Level level = null!;
+    Board board = new();
+    Solution solution = new();
+    readonly List<WaveResult> results = [];
+    World? world;
+    int wave, speed = 1, selected = -1, scale = 4;
+    bool paused, done;
+    double acc;
+    School? brush;
+    Tool tool;
+    Solution? replay;
+
+    WorldView view = null!;
+    SubViewportContainer holder = null!;
+    Control map = null!, overlay = null!, top = null!, bottom = null!;
+    Modal modal = null!;
+    Frame mapFrame = null!, inspector = null!;
+    VBoxContainer insBody = null!;
+    readonly List<Tile> cards = [];
+    readonly List<(string Text, float Born, Color Col)> toasts = [];
+    (string Big, string Small, float Born) banner;
+    string inspectorKey = "";
+    Vector2 mapOrigin;
+    float clock;
+
+    public int Lives => level.Lives - results.Take(wave).Sum(r => r.Stats.LivesLost) - (world?.Stats.LivesLost ?? 0);
+    int Budget => level.Budget(Math.Min(wave, level.Waves.Length - 1));
+    int Gold => Budget - board.Cost;
+    bool Prep => world == null && !done;
+
+    public override void _Ready()
+    {
+        SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        Theme = Ui.Theme;
+
+        map = new Control { MouseFilter = MouseFilterEnum.Stop };
+        map.GuiInput += MapInput;
+        map.MouseExited += () => view.Hover = -1;
+        mapFrame = new Frame { Fill = new Color("070b12"), MouseFilter = MouseFilterEnum.Ignore };
+        AddChild(mapFrame);
+        AddChild(map);
+        holder = new SubViewportContainer { Stretch = true, TextureFilter = TextureFilterEnum.Nearest, MouseFilter = MouseFilterEnum.Ignore };
+        map.AddChild(holder);
+        var vp = new SubViewport { Snap2DTransformsToPixel = true, Snap2DVerticesToPixel = true, CanvasItemDefaultTextureFilter = Viewport.DefaultCanvasItemTextureFilter.Nearest, UseHdr2D = true, OwnWorld3D = true };
+        holder.AddChild(vp);
+        vp.AddChild(new WorldEnvironment { Environment = new Godot.Environment { BackgroundMode = Godot.Environment.BGMode.Canvas, GlowEnabled = true, GlowIntensity = 0.8f, GlowBloom = 0.04f, GlowHdrThreshold = 1.0f, GlowBlendMode = Godot.Environment.GlowBlendModeEnum.Additive } });
+        view = new WorldView();
+        vp.AddChild(view);
+        overlay = new Control { MouseFilter = MouseFilterEnum.Ignore };
+        overlay.Draw += DrawOverlay;
+        map.AddChild(overlay);
+
+        top = new Control { MouseFilter = MouseFilterEnum.Ignore };
+        top.Draw += DrawTop;
+        AddChild(top);
+        bottom = new Control { MouseFilter = MouseFilterEnum.Ignore };
+        bottom.Draw += DrawBottom;
+        AddChild(bottom);
+        inspector = new Frame();
+        AddChild(inspector);
+        insBody = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+        insBody.AddThemeConstantOverride("separation", 10);
+        inspector.AddChild(insBody);
+        BuildTopButtons();
+        BuildCards();
+        modal = new Modal();
+        AddChild(modal);
+        Resized += Layout;
+    }
+
+    public void Start(string id, Solution? replaySolution = null)
+    {
+        level = Level.Load(id);
+        view.Load(level);
+        board = new Board(); solution = new Solution(); results.Clear();
+        wave = 0; world = null; done = false; selected = -1; brush = null; tool = Tool.None; paused = false;
+        replay = replaySolution;
+        if (replay != null) { board = replay.For(0).Clone(); BeginOrRetry(); }
+        banner = ($"{Roman(1)} · {level.Name}", level.Hint ?? "", clock);
+        CloseModal();
+        Layout();
+    }
+
+    static string Roman(int n) => n switch { 1 => "I", 2 => "II", 3 => "III", 4 => "IV", 5 => "V", _ => n.ToString() };
+    string Chapter => $"Act I · {level.Name}";
+
+    // ---------- layout ----------
+
+    const int TopH = 72, BottomH = 124, InsW = 404, Pad = 12, InsBodyW = InsW - 44;
+
+    void Layout()
+    {
+        if (level == null) return;
+        var s = Size;
+        top.Position = Vector2.Zero; top.Size = new Vector2(s.X, TopH);
+        bottom.Position = new Vector2(0, s.Y - BottomH); bottom.Size = new Vector2(s.X, BottomH);
+        inspector.Position = new Vector2(s.X - InsW - Pad, TopH + Pad);
+        inspector.Size = new Vector2(InsW, s.Y - TopH - BottomH - 2 * Pad);
+        insBody.Position = new Vector2(22, 22);
+        insBody.Size = new Vector2(InsBodyW, 0);
+        var area = new Rect2(Pad, TopH + Pad, s.X - InsW - 3 * Pad, s.Y - TopH - BottomH - 2 * Pad);
+        int artW = level.W * WorldView.T, artH = level.H * WorldView.T;
+        scale = Math.Max(1, (int)Math.Min((area.Size.X - 16) / artW, (area.Size.Y - 16) / artH));
+        var size = new Vector2(artW, artH) * scale;
+        mapOrigin = (area.Position + (area.Size - size) / 2).Floor();
+        map.Position = mapOrigin; map.Size = size;
+        holder.StretchShrink = scale;
+        holder.Position = Vector2.Zero; holder.Size = size;
+        overlay.Size = size;
+        mapFrame.Position = mapOrigin - Vector2.One * 8; mapFrame.Size = size + Vector2.One * 16;
+        LayoutTopButtons();
+        LayoutCards();
+        inspectorKey = "";
+    }
+
+    // ---------- top bar ----------
+
+    Tile beginBtn = null!, pauseBtn = null!, speedBtn = null!, bookBtn = null!, menuBtn = null!;
+
+    void BuildTopButtons()
+    {
+        Tile T(Action click, Action<Tile> paint) { var t = new Tile { Click = click, Paint = paint }; top.AddChild(t); return t; }
+        beginBtn = T(BeginOrRetry, t => FramedButton(t, world != null ? "RETRY WAVE" : done ? "REPLAY" : "BEGIN WAVE", world != null ? Glyph.Retry : Glyph.Play, true));
+        pauseBtn = T(() => { paused = !paused; }, t => FramedButton(t, null, paused ? Glyph.Play : Glyph.Pause, false));
+        speedBtn = T(() => speed = speed == 4 ? 1 : speed * 2, t => FramedButton(t, $"{speed}×", Glyph.Fast, false));
+        bookBtn = T(OpenGrimoire, t => FramedButton(t, null, Glyph.Book, false));
+        menuBtn = T(OpenMenu, t => FramedButton(t, null, Glyph.Menu, false));
+        beginBtn.TooltipText = "Space"; pauseBtn.TooltipText = "Pause (P)"; speedBtn.TooltipText = "Speed (F)"; bookBtn.TooltipText = "Grimoire (G)"; menuBtn.TooltipText = "Menu (Esc)";
+    }
+
+    void LayoutTopButtons()
+    {
+        float x = Size.X - Pad, y = 15;
+        foreach (var (t, w) in new[] { (menuBtn, 46f), (bookBtn, 46f), (speedBtn, 80f), (pauseBtn, 46f), (beginBtn, 196f) })
+        {
+            x -= w; t.Position = new Vector2(x, y); t.Size = new Vector2(w, 46); x -= 10;
+        }
+    }
+
+    enum Glyph { Play, Pause, Fast, Retry, Book, Menu }
+
+    void FramedButton(Tile t, string? text, Glyph g, bool wide)
+    {
+        var r = new Rect2(Vector2.Zero, t.Size);
+        t.DrawRect(r, new Color("0f1729").Lerp(new Color("1c2944"), t.Hot));
+        t.DrawRect(r.Grow(-0.5f), Ui.GoldDim.Lerp(Ui.GoldBright, t.Hot), false, 1);
+        var col = Ui.Text.Lerp(Ui.GoldBright, t.Hot);
+        float cx = text == null ? t.Size.X / 2 : wide ? 26 : 22, cy = t.Size.Y / 2;
+        switch (g)
+        {
+            case Glyph.Play: t.DrawColoredPolygon([new(cx - 6, cy - 8), new(cx + 8, cy), new(cx - 6, cy + 8)], col); break;
+            case Glyph.Pause: t.DrawRect(new Rect2(cx - 7, cy - 8, 5, 16), col); t.DrawRect(new Rect2(cx + 2, cy - 8, 5, 16), col); break;
+            case Glyph.Fast:
+                t.DrawColoredPolygon([new(cx - 10, cy - 8), new(cx, cy), new(cx - 10, cy + 8)], col);
+                t.DrawColoredPolygon([new(cx, cy - 8), new(cx + 10, cy), new(cx, cy + 8)], col); break;
+            case Glyph.Retry:
+                t.DrawArc(new Vector2(cx, cy), 8, -2.4f, 2.2f, 20, col, 2.5f, true);
+                t.DrawColoredPolygon([new(cx - 9, cy - 11), new(cx - 2, cy - 6), new(cx - 10, cy - 2)], col); break;
+            case Glyph.Book:
+                t.DrawRect(new Rect2(cx - 11, cy - 8, 10, 16), col, false, 2); t.DrawRect(new Rect2(cx + 1, cy - 8, 10, 16), col, false, 2);
+                Ui.Star(t, new Vector2(cx, cy), 3, Ui.GoldBright); break;
+            case Glyph.Menu: for (int i = -1; i <= 1; i++) t.DrawRect(new Rect2(cx - 9, cy + i * 6 - 1, 18, 2.5f), col); break;
+        }
+        if (text != null) t.DrawString(Ui.CinzelBold, new Vector2(wide ? 46 : 40, cy + 7), text, HorizontalAlignment.Left, -1, wide ? 17 : 19, col);
+    }
+
+    void DrawTop()
+    {
+        var c = top;
+        float w = c.Size.X;
+        c.DrawRect(new Rect2(0, 0, w, TopH), new Color("0b111e"));
+        c.DrawLine(new Vector2(0, TopH - 1), new Vector2(w, TopH - 1), Ui.GoldDim, 1);
+        c.DrawLine(new Vector2(0, TopH - 4), new Vector2(w, TopH - 4), Ui.GoldDim with { A = 0.3f }, 1);
+        Sigil(c, new Vector2(52, TopH / 2f), 25, clock);
+        c.DrawString(Ui.Cinzel, new Vector2(90, 33), "PROJECT", HorizontalAlignment.Left, -1, 16, Ui.TextDim);
+        c.DrawString(Ui.CinzelBold, new Vector2(88, 60), "GRIMOIRE", HorizontalAlignment.Left, -1, 27, Ui.Text);
+        Divider(c, 300);
+
+        float right = beginBtn.Position.X - 24;
+        // Stats, right-aligned against the buttons: wave, lives, gold.
+        string waveText = $"WAVE {Math.Min(wave + 1, level.Waves.Length)} / {level.Waves.Length}";
+        float ww = Ui.CinzelBold.GetStringSize(waveText, HorizontalAlignment.Left, -1, 22).X;
+        c.DrawString(Ui.CinzelBold, new Vector2(right - ww, 47), waveText, HorizontalAlignment.Left, -1, 22, Ui.Text);
+        right -= ww + 26; Divider(c, right); right -= 26;
+        string lives = Lives.ToString();
+        float lw = Ui.CinzelBold.GetStringSize(lives, HorizontalAlignment.Left, -1, 26).X;
+        c.DrawString(Ui.CinzelBold, new Vector2(right - lw, 49), lives, HorizontalAlignment.Left, -1, 26, Lives <= 5 ? Ui.Red : Ui.Text);
+        Ui.Pixel(c, Ui.Heart, new Rect2(right - lw - 40, 25, 27, 27));
+        right -= lw + 66; Divider(c, right); right -= 26;
+        string gold = Gold.ToString();
+        float gw = Ui.CinzelBold.GetStringSize(gold, HorizontalAlignment.Left, -1, 26).X;
+        c.DrawString(Ui.CinzelBold, new Vector2(right - gw, 49), gold, HorizontalAlignment.Left, -1, 26, Gold < 0 ? Ui.Red : Ui.GoldBright);
+        Ui.Pixel(c, Ui.Coin, new Rect2(right - gw - 40, 24, 27, 27));
+        right -= gw + 66; Divider(c, right);
+
+        var title = Chapter.ToUpperInvariant();
+        float mid = (300 + right) / 2, tw = Ui.Cinzel.GetStringSize(title, HorizontalAlignment.Left, -1, 21).X + 8 * title.Length * 0;
+        c.DrawString(Ui.Cinzel, new Vector2(mid - tw / 2, 46), title, HorizontalAlignment.Left, -1, 21, Ui.Text);
+        Ui.Star(c, new Vector2(mid - tw / 2 - 30, 39), 6, Ui.Gold);
+        Ui.Star(c, new Vector2(mid + tw / 2 + 30, 39), 6, Ui.Gold);
+    }
+
+    static void Divider(Control c, float x) => c.DrawLine(new Vector2(x, 16), new Vector2(x, TopH - 16), Ui.GoldDim, 1);
+
+    /// The compass-rose seal of the Grimoire.
+    public static void Sigil(CanvasItem c, Vector2 at, float r, float t)
+    {
+        c.DrawArc(at, r, 0, Mathf.Tau, 48, Ui.Gold, 1.5f, true);
+        c.DrawArc(at, r * 0.72f, 0, Mathf.Tau, 48, Ui.GoldDim, 1, true);
+        for (int i = 0; i < 8; i++)
+        {
+            var d = Vector2.FromAngle(i * Mathf.Pi / 4 + t * 0.05f);
+            c.DrawLine(at + d * r * 0.25f, at + d * r * (i % 2 == 0 ? 1.18f : 0.9f), i % 2 == 0 ? Ui.GoldBright : Ui.Gold, i % 2 == 0 ? 1.5f : 1, true);
+        }
+        Ui.Star(c, at, r * 0.42f, Ui.Gold);
+        c.DrawCircle(at, 2.5f, Ui.Bg);
+    }
+
+    // ---------- school bar ----------
+
+    Tile wallBtn = null!, conduitBtn = null!;
+
+    void BuildCards()
+    {
+        foreach (var s in Content.AllSchools)
+        {
+            var school = s;
+            var t = new Tile { Paint = t => Card(t, school), Click = () => SetBrush(brush == school ? null : school), TooltipText = $"{s.Def().Name} ({((int)s + 1) % 10})" };
+            t.Hovered = () => inspectorKey = "";
+            bottom.AddChild(t);
+            cards.Add(t);
+        }
+        wallBtn = new Tile { Paint = t => ToolCard(t, Tool.Wall), Click = () => SetTool(Tool.Wall), TooltipText = $"Stone Wall · {Content.WallCost}g · reshapes the path" };
+        conduitBtn = new Tile { Paint = t => ToolCard(t, Tool.Conduit), Click = () => SetTool(Tool.Conduit), TooltipText = $"Copper Conduit · {Content.ConduitCost}g · carries Storm across dry ground" };
+        bottom.AddChild(wallBtn); bottom.AddChild(conduitBtn);
+    }
+
+    void LayoutCards()
+    {
+        float toolW = 92, x0 = 64, x1 = bottom.Size.X - 64 - 2 * toolW - 24, w = (x1 - x0) / cards.Count;
+        for (int i = 0; i < cards.Count; i++) { cards[i].Position = new Vector2(x0 + i * w, 10); cards[i].Size = new Vector2(w, BottomH - 18); }
+        wallBtn.Position = new Vector2(x1 + 24, 18); wallBtn.Size = new Vector2(toolW, BottomH - 34);
+        conduitBtn.Position = new Vector2(x1 + 24 + toolW, 18); conduitBtn.Size = new Vector2(toolW, BottomH - 34);
+    }
+
+    void DrawBottom()
+    {
+        var c = bottom;
+        float w = c.Size.X;
+        c.DrawRect(new Rect2(0, 0, w, BottomH), new Color("0b111e"));
+        c.DrawLine(new Vector2(0, 0), new Vector2(w, 0), Ui.GoldDim, 1);
+        c.DrawLine(new Vector2(0, 3), new Vector2(w, 3), Ui.GoldDim with { A = 0.3f }, 1);
+        Ui.Star(c, new Vector2(32, BottomH / 2f), 5, Ui.Gold);
+        Ui.Star(c, new Vector2(w - 32, BottomH / 2f), 5, Ui.Gold);
+        foreach (var t in cards.Skip(1)) c.DrawLine(new Vector2(t.Position.X, 30), new Vector2(t.Position.X, BottomH - 30), Ui.GoldDim with { A = 0.6f }, 1);
+        c.DrawLine(new Vector2(wallBtn.Position.X - 12, 30), new Vector2(wallBtn.Position.X - 12, BottomH - 30), Ui.GoldDim with { A = 0.6f }, 1);
+    }
+
+    void Card(Tile t, School s)
+    {
+        bool sel = brush == s;
+        t.Selected = sel;
+        float lift = t.Hot * 3, cx = t.Size.X / 2;
+        var ic = new Vector2(cx, 42 - lift);
+        Ui.Halo(t, ic, 46 + 6 * t.Hot, Pal.Of(s, 1) * new Color(1, 1, 1, 0.12f + 0.25f * t.Hot));
+        Ui.Pixel(t, Ui.Icon24[s], new Rect2(ic - new Vector2(36, 36), new Vector2(72, 72)), Gold < s.Def().Cost + (selected >= 0 ? 0 : Content.PedestalCost) && !sel ? new Color(0.6f, 0.6f, 0.6f) : Colors.White);
+        var name = s.Def().Name.ToUpperInvariant();
+        t.DrawString(Ui.Cinzel, new Vector2(0, 98 - lift), name, HorizontalAlignment.Center, t.Size.X, 19, sel ? Ui.GoldBright : Ui.Text.Lerp(Ui.GoldBright, t.Hot));
+        if (t.Hot > 0.05f) t.DrawString(Ui.Cinzel, new Vector2(0, 16), $"{s.Def().Cost}", HorizontalAlignment.Right, t.Size.X - 14, 14, Ui.Gold with { A = t.Hot });
+        if (sel)
+        {
+            Ui.Rule(t, new Vector2(cx - 50, 106), new Vector2(cx + 50, 106), Ui.GoldBright, false);
+            Ui.Star(t, new Vector2(cx, 106), 4, Ui.GoldBright);
+        }
+    }
+
+    void ToolCard(Tile t, Tool k)
+    {
+        bool sel = tool == k;
+        t.Selected = sel;
+        var r = new Rect2(Vector2.Zero, t.Size).Grow(-4);
+        t.DrawRect(r, new Color("0f1729").Lerp(new Color("1a2640"), t.Hot));
+        t.DrawRect(r, sel ? Ui.GoldBright : Ui.GoldDim, false, 1);
+        var c = new Vector2(t.Size.X / 2, 36);
+        if (k == Tool.Wall)
+            for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++)
+                t.DrawRect(new Rect2(c.X - 18 + i * 12 + (j % 2) * 6 - 3, c.Y - 14 + j * 9, 11, 8), Pal.Ruin[4 - j % 2]);
+        else
+        {
+            var cu = new Color("d08040");
+            t.DrawLine(c - new Vector2(20, 0), c + new Vector2(20, 0), cu, 4); t.DrawLine(c - new Vector2(0, 14), c + new Vector2(0, 14), cu, 4);
+            t.DrawCircle(c, 6, cu.Lightened(0.2f));
+        }
+        t.DrawString(Ui.Cinzel, new Vector2(0, 74), k == Tool.Wall ? "WALL" : "CONDUIT", HorizontalAlignment.Center, t.Size.X, 14, sel ? Ui.GoldBright : Ui.Text);
+    }
+
+    void SetBrush(School? s) { brush = s; tool = Tool.None; if (s != null) selected = -1; inspectorKey = ""; }
+    void SetTool(Tool k) { tool = tool == k ? Tool.None : k; brush = null; inspectorKey = ""; }
+
+    // ---------- map input ----------
+
+    void MapInput(InputEvent e)
+    {
+        if (e is not InputEventMouse me) return;
+        var local = me.Position;
+        int x = (int)(local.X / (WorldView.T * scale)), y = (int)(local.Y / (WorldView.T * scale));
+        int t = x >= 0 && y >= 0 && x < level.W && y < level.H ? y * level.W + x : -1;
+        if (e is InputEventMouseMotion) { view.Hover = t; return; }
+        if (e is not InputEventMouseButton { Pressed: true } mb || t < 0) return;
+        map.AcceptEvent();
+        if (mb.ButtonIndex == MouseButton.Right)
+        {
+            if (!Prep) { if (board.Pedestals.ContainsKey(t)) Toast("Retry the wave (R) to change the board"); return; }
+            if (board.Pedestals.Remove(t)) { Sfx.Play("remove", -4); if (selected == t) selected = -1; }
+            else if (board.Walls.Remove(t) || board.Conduits.Remove(t)) Sfx.Play("remove", -6);
+            else { brush = null; tool = Tool.None; selected = -1; }
+            inspectorKey = "";
+            return;
+        }
+        if (mb.ButtonIndex != MouseButton.Left) return;
+        if (level.Map[t] == Terrain.Pad)
+        {
+            if (brush is { } b && Prep)
+            {
+                var next = board.Pedestals.TryGetValue(t, out var cur) ? cur with { Infusion = b } : new Socket(b);
+                if (cur != null && cur.Infusion == b) { selected = t; inspectorKey = ""; return; }
+                Apply(t, next, cur == null ? "place" : "socket");
+                selected = t;
+            }
+            else
+            {
+                selected = board.Pedestals.ContainsKey(t) && selected != t ? t : -1;
+                if (selected >= 0) Sfx.Play("ui_click", -6);
+            }
+            inspectorKey = "";
+        }
+        else if (level.Map[t] == Terrain.Floor && tool != Tool.None)
+        {
+            if (!Prep) { Toast("Retry the wave (R) to change the board"); return; }
+            var (mine, other) = tool == Tool.Wall ? (board.Walls, board.Conduits) : (board.Conduits, board.Walls);
+            if (mine.Remove(t)) { Sfx.Play("remove", -6); return; }
+            bool had = other.Remove(t);
+            mine.Add(t);
+            if (board.Error(level, wave) is { } err)
+            {
+                mine.Remove(t); if (had) other.Add(t);
+                Toast(err.Contains("path") ? "That would seal every path" : "Not enough gold");
+                Sfx.Play("error", -4);
+            }
+            else Sfx.Play("place", -6);
+        }
+        else { selected = -1; inspectorKey = ""; }
+    }
+
+    /// Socket a pedestal if the board can afford it; otherwise say why.
+    bool Apply(int t, Socket? s, string sound)
+    {
+        if (!Prep) { Toast("Retry the wave (R) to change the board"); return false; }
+        var old = board.Pedestals.GetValueOrDefault(t);
+        if (s == null) board.Pedestals.Remove(t); else board.Pedestals[t] = s;
+        var err = board.Error(level, wave);
+        if (err != null)
+        {
+            if (old == null) board.Pedestals.Remove(t); else board.Pedestals[t] = old;
+            Toast(err.Contains("budget") ? $"Not enough gold ({(s?.Cost ?? 0) - (old?.Cost ?? 0)} needed)" : err);
+            Sfx.Play("error", -4);
+            return false;
+        }
+        Sfx.Play(sound, -4);
+        inspectorKey = "";
+        return true;
+    }
+
+    public override void _UnhandledInput(InputEvent e)
+    {
+        if (e is not InputEventKey { Pressed: true, Echo: false } k || level == null) return;
+        if (modal.Visible) { if (k.Keycode == Key.G && modalKind == "grimoire") CloseModal(); return; }
+        switch (k.Keycode)
+        {
+            case >= Key.Key0 and <= Key.Key9:
+                int i = ((int)(k.Keycode - Key.Key0) + 9) % 10;
+                SetBrush(brush == (School)i ? null : (School)i);
+                Sfx.Play("ui_click", -8);
+                break;
+            case Key.Space: BeginOrRetry(); break;
+            case Key.R: if (world != null) BeginOrRetry(); break;
+            case Key.P: paused = !paused; break;
+            case Key.F: speed = speed == 4 ? 1 : speed * 2; break;
+            case Key.G: OpenGrimoire(); break;
+            case Key.Delete or Key.Backspace: if (selected >= 0 && Apply(selected, null, "remove")) selected = -1; break;
+            case Key.Escape:
+                if (brush != null || tool != Tool.None || selected >= 0) { brush = null; tool = Tool.None; selected = -1; inspectorKey = ""; }
+                else OpenMenu();
+                break;
+            default: return;
+        }
+        GetViewport().SetInputAsHandled();
+    }
+
+    // ---------- the loop ----------
+
+    void BeginOrRetry()
+    {
+        if (world != null)
+        {
+            world = null; view.ClearFx();
+            Banner($"WAVE {wave + 1}", "Rewound. Your board is intact.");
+            Sfx.Play("remove", -4);
+            return;
+        }
+        if (done) { var keep = board; Start(level.Id); board = keep; return; }
+        if (board.Error(level, wave) is { } err) { Toast(err); Sfx.Play("error"); return; }
+        solution.From[wave] = board.Clone();
+        world = new World(level, wave, solution.From[wave], Lives);
+        acc = 0;
+        paused = false;
+        view.ClearFx();
+        Banner($"WAVE {wave + 1}", WavePreview(wave));
+        Sfx.Play("wave_start", -3);
+        inspectorKey = "";
+    }
+
+    string WavePreview(int w) => string.Join("  ·  ", level.Waves[w].Groups.GroupBy(g => g.Enemy).Select(g => $"{g.Sum(x => x.Count)} {g.Key.Name}"));
+
+    public override void _Process(double dt)
+    {
+        if (level == null) return;
+        clock += (float)dt;
+        if (world != null && !paused && !modal.Visible)
+        {
+            acc = Math.Min(acc + dt * speed, 0.5 * speed);
+            const double step = 1.0 / Content.Tps;
+            while (world != null && acc >= step)
+            {
+                acc -= step;
+                world.Step();
+                Discover(world.Fx);
+                view.Absorb(world.Fx);
+                if (world.Done) Finish();
+            }
+        }
+        view.World = world;
+        view.Board = board;
+        view.Alpha = (float)(acc * Content.Tps);
+        view.Speed = paused || modal.Visible ? 0 : speed;
+        view.Brush = brush;
+        view.Selected = selected;
+        view.Tool = tool;
+        toasts.RemoveAll(t => clock - t.Born > 2.6f);
+        RefreshInspector();
+        top.QueueRedraw(); bottom.QueueRedraw(); overlay.QueueRedraw();
+    }
+
+    void Discover(List<Fx> fx)
+    {
+        foreach (var f in fx)
+            if (f.Kind == FxKind.React && Save.D.Discovered.Add(((Reaction)f.Arg).ToString()))
+            {
+                Save.Write();
+                var r = ((Reaction)f.Arg).Def();
+                Banner($"NEW LAW · {r.Name.ToUpperInvariant()}", $"{r.Recipe}. {r.Text}");
+                Sfx.Play("discovery", -2);
+            }
+    }
+
+    void Finish()
+    {
+        var r = world!.Result;
+        world = null;
+        while (results.Count <= wave) results.Add(r);
+        results[wave] = r;
+        lastResult = r;
+        inspectorKey = "";
+        if (!r.Cleared)
+        {
+            Sfx.Play("defeat", -2);
+            OpenDefeat(r);
+            return;
+        }
+        wave++;
+        if (wave < level.Waves.Length)
+        {
+            Banner(r.Perfect ? "WAVE CLEARED" : "WAVE HELD", r.Perfect ? $"+{level.Waves[wave].Income} gold for wave {wave + 1}" : $"{r.Stats.LivesLost} lives lost · +{level.Waves[wave].Income} gold");
+            Sfx.Play("wave_clear", -3);
+            if (replay != null) { board = replay.For(wave).Clone(); BeginOrRetry(); }
+            return;
+        }
+        done = true;
+        // Replay the whole solution headless: proves the sim is deterministic and yields the metrics.
+        var check = Run.Level(level, solution);
+        bool desync = !check.Solved || !check.Waves.Select(w => w.Ticks).SequenceEqual(results.Take(level.Waves.Length).Select(w => w.Ticks));
+        var best = Save.D.Best.GetValueOrDefault(level.Id) ?? new Save.Best();
+        var prev = new Save.Best { Gold = best.Gold, Ticks = best.Ticks, Footprint = best.Footprint, Lives = best.Lives };
+        best.Gold = Math.Min(best.Gold, check.Gold); best.Ticks = Math.Min(best.Ticks, check.Ticks);
+        best.Footprint = Math.Min(best.Footprint, check.Footprint); best.Lives = Math.Max(best.Lives, check.LivesLeft);
+        Save.D.Best[level.Id] = best;
+        Save.Write();
+        string dir = ProjectSettings.GlobalizePath("user://solutions");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, $"{level.Id}.json"), solution.ToJson(level));
+        Sfx.Play("level_clear", -2);
+        OpenComplete(check, prev, desync);
+    }
+
+    WaveResult? lastResult;
+
+    // ---------- inspector ----------
+
+    void RefreshInspector()
+    {
+        int hoverCard = cards.FindIndex(c => c.GetGlobalRect().HasPoint(GetGlobalMousePosition()));
+        int hoverPad = view.Hover >= 0 && board.Pedestals.ContainsKey(view.Hover) && selected < 0 && brush == null ? view.Hover : -1;
+        string key = selected >= 0 && board.Pedestals.TryGetValue(selected, out var ss) ? $"sock{selected}{ss}{Gold}"
+            : hoverCard >= 0 ? $"school{hoverCard}"
+            : brush is { } b ? $"school{(int)b}"
+            : hoverPad >= 0 ? $"sock{hoverPad}{board.Pedestals[hoverPad]}"
+            : world != null ? $"live{(int)(clock * 4)}"
+            : lastResult != null ? $"report{wave}" : $"level{wave}";
+        if (key == inspectorKey) return;
+        inspectorKey = key;
+        foreach (var c in insBody.GetChildren()) { insBody.RemoveChild(c); c.QueueFree(); }
+        if (key.StartsWith("sock")) InspectSocket(selected >= 0 ? selected : hoverPad, selected >= 0);
+        else if (key.StartsWith("school")) InspectSchool(hoverCard >= 0 ? (School)hoverCard : brush!.Value);
+        else if (key.StartsWith("live")) InspectLive();
+        else if (key.StartsWith("report")) InspectReport(lastResult!);
+        else InspectLevel();
+        foreach (var c in insBody.GetChildren().OfType<Control>()) c.CustomMinimumSize = c.CustomMinimumSize with { X = InsBodyW };
+        insBody.Size = new Vector2(InsBodyW, 0);
+    }
+
+    Control Add(Control c) { insBody.AddChild(c); return c; }
+    Control Painted(float h, Action<Control> paint)
+    {
+        var c = new Control { CustomMinimumSize = new Vector2(0, h), MouseFilter = MouseFilterEnum.Ignore };
+        c.Draw += () => paint(c);
+        return Add(c);
+    }
+    void RuleRow() => Painted(14, c => Ui.Rule(c, new Vector2(10, 7), new Vector2(c.Size.X - 10, 7), Ui.Gold));
+    void Para(string bb, int size = 21, Font? f = null) { var r = Ui.Rich(size, f); r.Text = bb; Add(r); }
+    void Heading(string text, int size = 30)
+    {
+        while (size > 18 && Ui.CinzelBold.GetStringSize(text, HorizontalAlignment.Left, -1, size).X > InsBodyW - 8) size -= 2;
+        Add(Ui.Label(text, size, Ui.Text, Ui.CinzelBold, HorizontalAlignment.Center));
+    }
+
+    void InspectSocket(int t, bool editable)
+    {
+        var s = board.Pedestals[t];
+        var inf = s.Infusion;
+        Painted(110, c =>
+        {
+            float cx = c.Size.X / 2;
+            if (inf is { } i && !s.Resonant)
+            {
+                Ui.Halo(c, new Vector2(cx - 70, 52), 60, Pal.Of(s.Carrier, 1) * new Color(1, 1, 1, 0.3f));
+                Ui.Halo(c, new Vector2(cx + 70, 52), 60, Pal.Of(i, 1) * new Color(1, 1, 1, 0.3f));
+                Ui.Pixel(c, Ui.Icon24[s.Carrier], new Rect2(cx - 118, 4, 96, 96));
+                Ui.Pixel(c, Ui.Icon24[i], new Rect2(cx + 22, 4, 96, 96));
+                c.DrawLine(new Vector2(cx + 12, 22), new Vector2(cx - 12, 86), Ui.TextDim, 2, true);
+            }
+            else
+            {
+                Ui.Halo(c, new Vector2(cx, 52), 64, Pal.Of(s.Carrier, 1) * new Color(1, 1, 1, 0.35f));
+                Ui.Pixel(c, Ui.Icon24[s.Carrier], new Rect2(cx - 48, 4, 96, 96));
+                if (s.Resonant) c.DrawArc(new Vector2(cx, 52), 58, 0, Mathf.Tau, 64, Pal.Of(s.Carrier, 2) with { A = 0.6f }, 1.5f, true);
+            }
+        });
+        Heading(s.Resonant ? $"{s.Carrier.Def().Mastery}".ToUpperInvariant() : inf is { } ii ? $"{s.Carrier.Def().Name} / {ii.Def().Name}".ToUpperInvariant() : s.Carrier.Def().Name.ToUpperInvariant(), 30);
+        RuleRow();
+        Slot("CARRIER", s.Carrier.Def().Name, Ui.Icon24[s.Carrier], editable ? () => Picker(t, "carrier") : null, null);
+        Slot("INFUSION", inf is { } x ? (s.Resonant ? $"{x.Def().Name} · Mastery" : x.Def().Name) : "Empty", inf is { } y ? Ui.Icon24[y] : null,
+            editable ? () => Picker(t, "infusion") : null, editable && inf != null ? () => Apply(t, s with { Infusion = null }, "remove") : null);
+        Slot("SUPPORT", s.A?.ToString() ?? "Empty", s.A is { } a ? Ui.SupportIcon[a] : null, editable ? () => Picker(t, "a") : null, editable && s.A != null ? () => Apply(t, s with { A = null }, "remove") : null);
+        Slot("SUPPORT", s.B?.ToString() ?? "Empty", s.B is { } b2 ? Ui.SupportIcon[b2] : null, editable ? () => Picker(t, "b") : null, editable && s.B != null ? () => Apply(t, s with { B = null }, "remove") : null);
+        RuleRow();
+        var stats = Stats(s);
+        Painted(stats.Length * 30, c =>
+        {
+            for (int i = 0; i < stats.Length; i++)
+            {
+                var (icon, label, value) = stats[i];
+                Ui.Pixel(c, icon, new Rect2(12, i * 30 + 4, 18, 18));
+                c.DrawString(Ui.Cinzel, new Vector2(44, i * 30 + 20), label, HorizontalAlignment.Left, -1, 16, Ui.TextDim);
+                c.DrawString(Ui.Serif, new Vector2(0, i * 30 + 21), value, HorizontalAlignment.Right, c.Size.X - 10, 21, Ui.Text);
+            }
+        });
+        RuleRow();
+        Para(Describe(s), 21);
+        if (editable && Prep) Para($"[color=#{Ui.Hex(Ui.Muted)}]Worth {s.Cost} gold, all refunded on sale. Right-click or Delete to sell.[/color]", 17);
+        else if (!editable && Prep) Para($"[color=#{Ui.Hex(Ui.Muted)}]Click to edit its sockets.[/color]", 17);
+    }
+
+    void Slot(string caption, string name, Texture2D? icon, Action? click, Action? clear)
+    {
+        var t = new Tile { CustomMinimumSize = new Vector2(0, 58), Click = click, RightClick = clear, Disabled = click == null };
+        t.Paint = c =>
+        {
+            var r = new Rect2(Vector2.Zero, c.Size);
+            c.DrawRect(r, new Color("0f1729").Lerp(new Color("1a2640"), click == null ? 0 : c.Hot));
+            c.DrawRect(r.Grow(-0.5f), Ui.GoldDim.Lerp(Ui.Gold, click == null ? 0 : c.Hot), false, 1);
+            if (icon != null) Ui.Pixel(c, icon, new Rect2(10, 5, 48, 48));
+            else c.DrawRect(new Rect2(16, 11, 36, 36), Ui.GoldDim with { A = 0.5f }, false, 1);
+            c.DrawString(Ui.Cinzel, new Vector2(72, 24), caption, HorizontalAlignment.Left, -1, 13, Ui.TextDim);
+            c.DrawString(Ui.Cinzel, new Vector2(72, 47), name.ToUpperInvariant(), HorizontalAlignment.Left, -1, 20, icon == null ? Ui.Muted : Ui.Text);
+            if (click != null && c.Hot > 0.5f) c.DrawString(Ui.Cinzel, new Vector2(0, 36), clear != null ? "change · r-click clear" : "choose", HorizontalAlignment.Right, c.Size.X - 12, 12, Ui.Gold);
+        };
+        Add(t);
+    }
+
+    static (Texture2D, string, string)[] Stats(Socket s)
+    {
+        var d = s.Carrier.Def();
+        int dmg = d.Damage * s.Potency / 100, inf = (s.Hybrid ? s.Infusion!.Value.Def().Damage : 0) * s.Potency / 100;
+        string dmgText = dmg + inf == 0 ? "none" : inf > 0 && dmg > 0 ? $"{dmg} + {inf}" : $"{dmg + inf}";
+        if (s.Carrier == School.Astral) dmgText = $"{dmg} – {dmg * (100 + Content.LumRampPct) / 100}";
+        if (s.Carrier == School.Force) dmgText = $"{dmg} + {Content.ImpactPer} per foe";
+        return
+        [
+            (Ui.Dmg, "DAMAGE", dmgText),
+            (Ui.Cast, "CAST", $"{s.Cooldown / (double)Content.Tps:0.00} s"),
+            (Ui.RangeG, "RANGE", $"{Content.Tiles(s.Range)} tiles"),
+            (Ui.Area, "AREA", AreaText(s)),
+            (Ui.Coin, "COST", $"{s.Cost} gold"),
+        ];
+    }
+
+    static string AreaText(Socket s)
+    {
+        int amp = s.Area / Content.Tile;
+        return s.Carrier.Def().Delivery switch
+        {
+            Delivery.Cone => $"{Content.Tiles(s.Range)}-tile cone",
+            Delivery.Nova => $"{Content.Tiles(s.Range)}-tile ring",
+            Delivery.Lob => $"cross of {(s.Resonant ? 2 : 1) + amp}",
+            Delivery.Bolt => (s.Targets > 1 ? $"{s.Targets} targets" : "one target") + (amp > 0 ? ", arcs +1" : ""),
+            Delivery.Spike => amp > 0 ? "tile + 4 around" : "one tile",
+            Delivery.Vial => $"{3 + 2 * amp} tiles of path",
+            Delivery.Well => $"{Content.Tiles(Content.WellRadius + s.Area + (s.Resonant ? Content.Tile : 0))}-tile well",
+            Delivery.Tether => $"{(s.Resonant ? 5 : Content.BondLinks) + s.Targets - 1 + amp} links",
+            Delivery.Sigil => $"{Content.Tiles(Content.SigilRadius + s.Area)}-tile sigil",
+            _ => s.Resonant ? "pierces a line" : s.Targets > 1 ? $"{s.Targets} beams" : "one beam",
+        };
+    }
+
+    /// Plain words for what a socket does, including any reaction it sets off on its own.
+    public static string Describe(Socket s)
+    {
+        var a = s.Carrier.Def();
+        string Em(School x) => $"[color=#{Ui.Hex(Pal.Of(x, 2))}]{x.Def().Name}[/color]";
+        string text;
+        if (s.Resonant) text = $"{a.Verb}. [color=#{Ui.Hex(Ui.GoldBright)}]{a.Mastery}:[/color] {a.MasteryText}.";
+        else if (s.Infusion is { } i)
+        {
+            var self = Content.Reactions.FirstOrDefault(r => r.A == s.Carrier && r.B == i && r.Name != "Mirror" && r.Name != "Echo");
+            text = $"{a.Verb} that carries {Em(s.Carrier)}, then {Em(i)}." + (self != null ? $" Sets off [color=#{Ui.Hex(Ui.GoldBright)}]{self.Name}[/color] by itself." : "") + $" {i.Def().Essence}.";
+        }
+        else text = $"{a.Verb}. {a.Essence}.";
+        foreach (var sup in s.Supports) text += $" [color=#{Ui.Hex(Pal.SupportColor[(int)sup])}]{sup}:[/color] {sup.Def().Text}";
+        return text;
+    }
+
+    void InspectSchool(School s)
+    {
+        var d = s.Def();
+        Painted(118, c =>
+        {
+            float cx = c.Size.X / 2;
+            Ui.Halo(c, new Vector2(cx, 56), 70, Pal.Of(s, 1) * new Color(1, 1, 1, 0.35f));
+            Ui.Pixel(c, Ui.Icon24[s], new Rect2(cx - 52, 4, 104, 104));
+        });
+        Heading(d.Name.ToUpperInvariant(), 32);
+        Add(Ui.Label(d.Art.ToUpperInvariant(), 15, Ui.TextDim, Ui.Cinzel, HorizontalAlignment.Center));
+        RuleRow();
+        Para($"[b]CARRIER[/b]  {d.Verb}, {Content.Tiles(d.Range)} tiles, every {d.Cooldown / (double)Content.Tps:0.0#} s.", 20);
+        Para($"[b]ESSENCE[/b]  {d.Essence}.", 20);
+        Para($"[b]MASTERY[/b]  {d.Mastery}: {d.MasteryText}. [color=#{Ui.Hex(Ui.Muted)}]({d.Name} + {d.Name})[/color]", 20);
+        RuleRow();
+        Para($"[color=#{Ui.Hex(Ui.TextDim)}]{d.Lore}[/color]", 20);
+        RuleRow();
+        Para($"[color=#{Ui.Hex(Ui.GoldBright)}]{d.Cost}[/color] gold to socket, [color=#{Ui.Hex(Ui.GoldBright)}]{d.Cost + Content.PedestalCost}[/color] with a new pedestal. Click an empty pad to raise one; click a pedestal to infuse it.", 18);
+    }
+
+    void InspectLevel()
+    {
+        Heading(level.Name.ToUpperInvariant(), 28);
+        Add(Ui.Label($"ACT I · LEVEL {level.Id[2..]}", 14, Ui.TextDim, Ui.Cinzel, HorizontalAlignment.Center));
+        RuleRow();
+        if (level.Hint != null) Para(level.Hint, 21);
+        RuleRow();
+        Add(Ui.Label($"WAVE {Math.Min(wave + 1, level.Waves.Length)} APPROACHES", 15, Ui.Gold, Ui.CinzelBold));
+        if (wave < level.Waves.Length) EnemyRows(level.Waves[wave].Groups.GroupBy(g => g.Enemy).Select(g => (g.Key, g.Sum(x => x.Count))));
+        RuleRow();
+        Para($"[color=#{Ui.Hex(Ui.TextDim)}]Choose a school below (1–0), then click a glowing pad. Click a pedestal to inspect it; infuse it by clicking with another school. Space begins the wave.[/color]", 18);
+    }
+
+    void EnemyRows(IEnumerable<(EnemyDef Def, int Count)> rows)
+    {
+        foreach (var (def, n) in rows)
+        {
+            var tex = Sprites.Of(def)[0];
+            Painted(52, c =>
+            {
+                float s = 3, w = tex.GetWidth() * s, h = tex.GetHeight() * s;
+                Ui.Pixel(c, tex, new Rect2(30 - w / 2 + 10, 46 - h, w, h));
+                c.DrawString(Ui.CinzelBold, new Vector2(78, 22), $"{n} × {def.Name.ToUpperInvariant()}", HorizontalAlignment.Left, -1, 16, Ui.Text);
+                c.DrawString(Ui.Italic, new Vector2(78, 44), def.Rule, HorizontalAlignment.Left, c.Size.X - 80, 17, Ui.TextDim);
+            });
+        }
+    }
+
+    void InspectLive()
+    {
+        var w = world!;
+        Heading($"WAVE {wave + 1}", 28);
+        Add(Ui.Label($"{w.Spawned - w.Enemies.Count - w.Stats.Leaks} SLAIN · {w.Total - w.Spawned + w.Enemies.Count} REMAIN", 15, Ui.TextDim, Ui.Cinzel, HorizontalAlignment.Center));
+        RuleRow();
+        DamageBars(w.Result);
+        var rx = Enum.GetValues<Reaction>().Where(r => w.Stats.Triggers[(int)r] > 0).OrderByDescending(r => w.Stats.Triggers[(int)r]).Take(6).ToArray();
+        if (rx.Length > 0)
+        {
+            RuleRow();
+            Add(Ui.Label("REACTIONS", 15, Ui.Gold, Ui.CinzelBold));
+            Para(string.Join("\n", rx.Select(r => $"[color=#{Ui.Hex(WorldView.ReactColor(r))}]{r.Def().Name}[/color]  ×{w.Stats.Triggers[(int)r]}")), 20);
+        }
+        RuleRow();
+        Para($"[color=#{Ui.Hex(Ui.Muted)}]R rewinds to the start of this wave with your board intact.[/color]", 17);
+    }
+
+    void DamageBars(WaveResult r)
+    {
+        var dmg = r.Damage().Take(6).ToArray();
+        int total = Math.Max(1, dmg.Sum(d => d.Dealt));
+        if (dmg.Length == 0) { Para($"[color=#{Ui.Hex(Ui.Muted)}]No damage dealt yet.[/color]", 18); return; }
+        Add(Ui.Label("DAMAGE", 15, Ui.Gold, Ui.CinzelBold));
+        Painted(dmg.Length * 28, c =>
+        {
+            for (int i = 0; i < dmg.Length; i++)
+            {
+                var d = dmg[i];
+                var col = d.Reaction ? WorldView.ReactColor((Reaction)d.Index) : Pal.Of((School)d.Index, 2);
+                float y = i * 28, frac = d.Dealt / (float)total, bw = (c.Size.X - 150) * frac;
+                c.DrawString(Ui.Cinzel, new Vector2(0, y + 18), d.Name.ToUpperInvariant(), HorizontalAlignment.Left, -1, 14, d.Reaction ? col : Ui.Text);
+                c.DrawRect(new Rect2(110, y + 7, c.Size.X - 150, 12), new Color(1, 1, 1, 0.05f));
+                c.DrawRect(new Rect2(110, y + 7, Math.Max(2, bw), 12), col with { A = 0.85f });
+                c.DrawString(Ui.Serif, new Vector2(0, y + 19), $"{100 * d.Dealt / total}%", HorizontalAlignment.Right, c.Size.X, 18, Ui.TextDim);
+            }
+        });
+    }
+
+    void InspectReport(WaveResult r)
+    {
+        Heading(r.Cleared ? (r.Perfect ? "WAVE CLEARED" : "WAVE HELD") : "WAVE FELL", 26);
+        Add(Ui.Label($"WAVE {r.Wave + 1} · {Content.Sec(r.Ticks)} · {r.Stats.Kills} SLAIN · {r.Stats.ReactionKills} BY REACTION", 13, Ui.TextDim, Ui.Cinzel, HorizontalAlignment.Center));
+        RuleRow();
+        DamageBars(r);
+        var diag = r.Diagnostics().ToArray();
+        if (diag.Length > 0)
+        {
+            RuleRow();
+            Add(Ui.Label("LAB NOTES", 15, Ui.Gold, Ui.CinzelBold));
+            Para(string.Join("\n", diag), 19);
+        }
+        if (wave < level.Waves.Length)
+        {
+            RuleRow();
+            Add(Ui.Label($"WAVE {wave + 1} APPROACHES", 15, Ui.Gold, Ui.CinzelBold));
+            EnemyRows(level.Waves[wave].Groups.GroupBy(g => g.Enemy).Select(g => (g.Key, g.Sum(x => x.Count))));
+        }
+    }
+
+    // ---------- pickers & modals ----------
+
+    void Picker(int t, string slot)
+    {
+        var s = board.Pedestals[t];
+        var options = new List<(Texture2D? Icon, string Name, string Note, Socket? Result, string Desc)>();
+        if (slot == "carrier")
+            foreach (var x in Content.AllSchools) options.Add((Ui.Icon24[x], x.Def().Name, $"{x.Def().Cost}", s with { Carrier = x }, ""));
+        else if (slot == "infusion")
+        {
+            options.Add((null, "None", "", s with { Infusion = null }, ""));
+            foreach (var x in Content.AllSchools) options.Add((Ui.Icon24[x], x.Def().Name, x == s.Carrier ? "mastery" : $"{x.Def().Cost}", s with { Infusion = x }, ""));
+        }
+        else
+        {
+            options.Add((null, "None", "", slot == "a" ? s with { A = null } : s with { B = null }, ""));
+            foreach (var x in Enum.GetValues<Support>()) options.Add((Ui.SupportIcon[x], x.ToString(), $"{x.Def().Cost}", slot == "a" ? s with { A = x } : s with { B = x }, x.Def().Text));
+        }
+        OpenModal("picker", 560, slot is "a" or "b" ? 520 : 470, body =>
+        {
+            body.AddChild(Ui.Label(slot switch { "carrier" => "CHOOSE THE CARRIER", "infusion" => "CHOOSE THE INFUSION", _ => "CHOOSE A SUPPORT" }, 22, Ui.Text, Ui.CinzelBold, HorizontalAlignment.Center));
+            var grid = new GridContainer { Columns = slot is "a" or "b" ? 1 : 2 };
+            grid.AddThemeConstantOverride("h_separation", 8); grid.AddThemeConstantOverride("v_separation", 6);
+            body.AddChild(grid);
+            foreach (var (icon, name, note, result, desc) in options)
+            {
+                bool support = slot is "a" or "b";
+                var opt = new Tile { CustomMinimumSize = new Vector2(support ? 500 : 248, support ? 60 : 50) };
+                opt.Paint = c =>
+                {
+                    var r = new Rect2(Vector2.Zero, c.Size);
+                    c.DrawRect(r, new Color("0f1729").Lerp(new Color("1c2944"), c.Hot));
+                    c.DrawRect(r.Grow(-0.5f), Ui.GoldDim.Lerp(Ui.GoldBright, c.Hot), false, 1);
+                    if (icon != null) Ui.Pixel(c, icon, new Rect2(6, (c.Size.Y - 40) / 2, 40, 40));
+                    c.DrawString(Ui.Cinzel, new Vector2(56, support && desc != "" ? 24 : c.Size.Y / 2 + 7), name.ToUpperInvariant(), HorizontalAlignment.Left, -1, 18, Ui.Text);
+                    if (support && desc != "") c.DrawString(Ui.Italic, new Vector2(56, 47), desc, HorizontalAlignment.Left, c.Size.X - 110, 17, Ui.TextDim);
+                    c.DrawString(Ui.Cinzel, new Vector2(0, c.Size.Y / 2 + 6), note, HorizontalAlignment.Right, c.Size.X - 12, 15, Ui.Gold);
+                };
+                opt.Click = () => { if (Apply(t, result, "socket")) CloseModal(); };
+                grid.AddChild(opt);
+            }
+        });
+    }
+
+    string modalKind => modal.Kind;
+    void OpenModal(string kind, float w, float h, Action<VBoxContainer> build) => modal.Open(kind, w, h, build, kind == "picker");
+    void CloseModal() => modal.Close();
+
+    static Control Row(params Control[] items)
+    {
+        var h = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        h.AddThemeConstantOverride("separation", 16);
+        foreach (var i in items) h.AddChild(i);
+        return h;
+    }
+
+    void OpenMenu() => OpenModal("menu", 460, 420, body =>
+    {
+        body.AddChild(Ui.Label("PAUSED", 30, Ui.Text, Ui.CinzelBold, HorizontalAlignment.Center));
+        body.AddChild(new Control { CustomMinimumSize = new Vector2(0, 8) });
+        foreach (var (text, act) in new (string, Action)[]
+        {
+            ("Resume", CloseModal), ("Restart Level", () => Start(level.Id)), ("The Grimoire", OpenGrimoire),
+            (Save.D.Muted ? "Sound: Off" : "Sound: On", () => { Save.D.Muted = !Save.D.Muted; Sfx.Muted = Save.D.Muted; Save.Write(); OpenMenu(); }),
+            ("Leave to Title", () => { CloseModal(); Exit?.Invoke(); }),
+        })
+        {
+            var b = Ui.Button(text.ToUpperInvariant(), act, 18);
+            b.CustomMinimumSize = new Vector2(0, 48);
+            body.AddChild(b);
+        }
+    });
+
+    void OpenDefeat(WaveResult r) => OpenModal("defeat", 620, 420, body =>
+    {
+        body.AddChild(Ui.Label("THE WARD HAS FALLEN", 32, Ui.Red, Ui.CinzelBold, HorizontalAlignment.Center));
+        var p = Ui.Rich(22);
+        p.Text = $"[center]Wave {r.Wave + 1} broke through. Failure is data:\n{string.Join("\n", r.Diagnostics())}[/center]";
+        body.AddChild(p);
+        body.AddChild(new Control { SizeFlagsVertical = SizeFlags.ExpandFill });
+        body.AddChild(Ui.Label("Retrying rewinds to the start of this wave, lives restored, board intact.", 15, Ui.TextDim, Ui.Italic, HorizontalAlignment.Center));
+        body.AddChild(Row(Ui.Button("EDIT & RETRY", CloseModal, 18), Ui.Button("LEAVE", () => { CloseModal(); Exit?.Invoke(); }, 18)));
+    });
+
+    void OpenComplete(LevelResult r, Save.Best prev, bool desync) => OpenModal("complete", 760, 560, body =>
+    {
+        body.AddChild(Ui.Label($"{level.Name.ToUpperInvariant()} HOLDS", 34, Ui.GoldBright, Ui.CinzelBold, HorizontalAlignment.Center));
+        body.AddChild(Ui.Label("THE OPUS MAGNUM REPORT", 15, Ui.TextDim, Ui.Cinzel, HorizontalAlignment.Center));
+        var c = new Control { CustomMinimumSize = new Vector2(0, 230) };
+        (Texture2D, string, string, string)[] rows =
+        [
+            (Ui.Coin, "GOLD", $"{r.Gold}", prev.Gold == int.MaxValue ? "first clear" : r.Gold < prev.Gold ? "new best" : $"best {prev.Gold}"),
+            (Ui.Cast, "TIME", Content.Sec(r.Ticks), prev.Ticks == int.MaxValue ? "" : r.Ticks < prev.Ticks ? "new best" : $"best {Content.Sec(prev.Ticks)}"),
+            (Ui.Area, "FOOTPRINT", $"{r.Footprint}", prev.Footprint == int.MaxValue ? "" : r.Footprint < prev.Footprint ? "new best" : $"best {prev.Footprint}"),
+            (Ui.Heart, "LIVES", $"{r.LivesLeft} / {level.Lives}", r.LivesLeft == level.Lives ? "flawless" : ""),
+        ];
+        c.Draw += () =>
+        {
+            for (int i = 0; i < rows.Length; i++)
+            {
+                var (icon, label, value, note) = rows[i];
+                float y = 14 + i * 54;
+                Ui.Pixel(c, icon, new Rect2(120, y, 30, 30));
+                c.DrawString(Ui.Cinzel, new Vector2(170, y + 24), label, HorizontalAlignment.Left, -1, 20, Ui.TextDim);
+                c.DrawString(Ui.CinzelBold, new Vector2(330, y + 25), value, HorizontalAlignment.Left, -1, 26, Ui.Text);
+                c.DrawString(Ui.Italic, new Vector2(500, y + 24), note, HorizontalAlignment.Left, -1, 21, note.StartsWith("new") || note == "flawless" || note == "first clear" ? Ui.Good : Ui.Muted);
+            }
+        };
+        body.AddChild(c);
+        if (desync) body.AddChild(Ui.Label("DESYNC: the headless replay disagrees with what you watched.", 16, Ui.Red, Ui.Cinzel, HorizontalAlignment.Center));
+        body.AddChild(Ui.Label("Fewer gold, less time, a smaller footprint: every level can be solved again, better.", 18, Ui.TextDim, Ui.Italic, HorizontalAlignment.Center));
+        body.AddChild(new Control { SizeFlagsVertical = SizeFlags.ExpandFill });
+        var next = Level.All.SkipWhile(x => x != level.Id).Skip(1).FirstOrDefault();
+        var buttons = new List<Control> { Ui.Button("REFINE", () => { CloseModal(); var keep = board; Start(level.Id); board = keep; }, 18) };
+        if (next != null) buttons.Add(Ui.Button($"ONWARD · {Level.Load(next).Name.ToUpperInvariant()}", () => { CloseModal(); Next?.Invoke(next); }, 18));
+        buttons.Add(Ui.Button("TITLE", () => { CloseModal(); Exit?.Invoke(); }, 18));
+        body.AddChild(Row([.. buttons]));
+    });
+
+    public void OpenGrimoire()
+    {
+        if (modalKind == "grimoire") { CloseModal(); return; }
+        OpenModal("grimoire", 1500, 900, Book.Build);
+    }
+
+    // ---------- overlay (full-res, above the pixels) ----------
+
+    void Toast(string text) => toasts.Add((text, clock, Ui.GoldBright));
+    void Banner(string big, string small) => banner = (big, small, clock);
+
+    Vector2 Screen(Vector2 art) => art * scale;
+
+    void DrawOverlay()
+    {
+        var o = overlay;
+        // Reaction callouts, like the Grimoire's margin notes.
+        var boxes = new List<Rect2>();
+        foreach (var (r, at, born) in view.Callouts.OrderBy(c => c.Born).TakeLast(4))
+        {
+            float age = view.GameClock - born, a = Mathf.Clamp(age / 0.12f, 0, 1) * Mathf.Clamp((1.6f - age) / 0.4f, 0, 1);
+            var def = r.Def();
+            var parts = Recipe(def);
+            float size = 17, w = Ui.Cinzel.GetStringSize(def.Name.ToUpperInvariant() + " · ", HorizontalAlignment.Left, -1, (int)size).X + parts.Sum(p => Ui.Cinzel.GetStringSize(p.Text, HorizontalAlignment.Left, -1, (int)size).X) + 56;
+            var p0 = Screen(at) + new Vector2(0, -16 * scale);
+            var box = new Rect2(p0.X - w / 2, p0.Y - 44 - age * 10, w, 34);
+            box.Position = new Vector2(Mathf.Clamp(box.Position.X, 4, o.Size.X - w - 4), Mathf.Max(4, box.Position.Y));
+            while (boxes.Any(b => b.Intersects(box.Grow(3)))) box.Position -= new Vector2(0, 40);
+            boxes.Add(box);
+            o.DrawLine(new Vector2(box.GetCenter().X, box.End.Y), Screen(at) + new Vector2(0, -8 * scale), Ui.Gold with { A = 0.7f * a }, 1, true);
+            o.DrawRect(box, new Color(0.04f, 0.06f, 0.1f, 0.92f * a));
+            o.DrawRect(box.Grow(-0.5f), Ui.Gold with { A = a }, false, 1);
+            o.DrawRect(box.Grow(-3.5f), Ui.GoldDim with { A = 0.5f * a }, false, 1);
+            Ui.Star(o, new Vector2(box.Position.X, box.GetCenter().Y), 5, Ui.GoldBright with { A = a });
+            Ui.Star(o, new Vector2(box.End.X, box.GetCenter().Y), 5, Ui.GoldBright with { A = a });
+            float x = box.Position.X + 28;
+            o.DrawString(Ui.Cinzel, new Vector2(x, box.Position.Y + 23), def.Name.ToUpperInvariant() + " · ", HorizontalAlignment.Left, -1, (int)size, Ui.Text with { A = a });
+            x += Ui.Cinzel.GetStringSize(def.Name.ToUpperInvariant() + " · ", HorizontalAlignment.Left, -1, (int)size).X;
+            foreach (var (text, col) in parts)
+            {
+                o.DrawString(Ui.Cinzel, new Vector2(x, box.Position.Y + 23), text, HorizontalAlignment.Left, -1, (int)size, col with { A = a });
+                x += Ui.Cinzel.GetStringSize(text, HorizontalAlignment.Left, -1, (int)size).X;
+            }
+        }
+
+        // Banner: a title card across the top of the map.
+        float ba = clock - banner.Born, fade = Mathf.Clamp(ba / 0.25f, 0, 1) * Mathf.Clamp((3.2f - ba) / 0.6f, 0, 1);
+        if (fade > 0 && banner.Big != null)
+        {
+            float cy = 70;
+            var bw = Math.Max(Ui.CinzelBold.GetStringSize(banner.Big, HorizontalAlignment.Left, -1, 34).X, Ui.Italic.GetStringSize(banner.Small, HorizontalAlignment.Left, -1, 22).X) + 140;
+            bw = Math.Min(bw, o.Size.X - 40);
+            var r = new Rect2(o.Size.X / 2 - bw / 2, cy - 44, bw, banner.Small == "" ? 64 : 100);
+            o.DrawRect(r, new Color(0.03f, 0.05f, 0.09f, 0.85f * fade));
+            o.DrawLine(r.Position, new Vector2(r.End.X, r.Position.Y), Ui.Gold with { A = fade }, 1);
+            o.DrawLine(new Vector2(r.Position.X, r.End.Y), r.End, Ui.Gold with { A = fade }, 1);
+            Ui.Star(o, new Vector2(r.GetCenter().X, r.Position.Y), 6, Ui.GoldBright with { A = fade });
+            o.DrawString(Ui.CinzelBold, new Vector2(r.Position.X, cy + 4), banner.Big, HorizontalAlignment.Center, bw, 34, Ui.Text with { A = fade });
+            if (banner.Small != "") o.DrawString(Ui.Italic, new Vector2(r.Position.X + 20, cy + 40), banner.Small, HorizontalAlignment.Center, bw - 40, 22, Ui.TextDim with { A = fade });
+        }
+
+        for (int i = 0; i < toasts.Count; i++)
+        {
+            var (text, born, col) = toasts[i];
+            float a = Mathf.Clamp((2.6f - (clock - born)) / 0.5f, 0, 1);
+            var size = Ui.Cinzel.GetStringSize(text, HorizontalAlignment.Left, -1, 18);
+            var r = new Rect2(o.Size.X / 2 - size.X / 2 - 20, o.Size.Y - 64 - i * 46, size.X + 40, 38);
+            o.DrawRect(r, new Color(0.05f, 0.03f, 0.03f, 0.9f * a));
+            o.DrawRect(r.Grow(-0.5f), Ui.Red with { A = a }, false, 1);
+            o.DrawString(Ui.Cinzel, new Vector2(r.Position.X, r.Position.Y + 25), text, HorizontalAlignment.Center, r.Size.X, 18, col with { A = a });
+        }
+
+        if (paused && world != null) o.DrawString(Ui.CinzelBold, new Vector2(0, o.Size.Y / 2), "PAUSED", HorizontalAlignment.Center, o.Size.X, 48, Ui.Text with { A = 0.8f });
+        HoverCard(o);
+    }
+
+    static readonly Dictionary<string, School> Words = new()
+    {
+        ["Wet"] = School.Tide, ["Tide"] = School.Tide, ["Storm"] = School.Storm, ["Flame"] = School.Flame, ["Frost"] = School.Frost, ["Ice"] = School.Frost,
+        ["Frozen"] = School.Frost, ["Burning"] = School.Flame, ["Iron"] = School.Iron, ["Ironclad"] = School.Iron, ["Mire"] = School.Blight,
+        ["Force"] = School.Force, ["Astral"] = School.Astral, ["Bound"] = School.Link, ["Echoed"] = School.Time, ["Steam"] = School.Tide,
+    };
+
+    static (string Text, Color Col)[] Recipe(ReactionDef r) =>
+        r.Recipe.ToUpperInvariant().Split(' ').Select((w, i) =>
+        {
+            var key = Words.Keys.FirstOrDefault(k => k.ToUpperInvariant() == w);
+            return (w + " ", key != null ? Pal.Of(Words[key], 2) : Ui.TextDim);
+        }).ToArray();
+
+    void HoverCard(Control o)
+    {
+        if (world == null || view.Hover < 0) return;
+        var m = o.GetLocalMousePosition() / scale;
+        var e = world.Enemies.Where(x => !x.Dead).MinBy(x => WorldView.P(x.X, x.Y).DistanceSquaredTo(m + new Vector2(0, 5)));
+        var lines = new List<(string, Color)>();
+        string title;
+        if (e != null && WorldView.P(e.X, e.Y).DistanceTo(m + new Vector2(0, 5)) < 9)
+        {
+            title = $"{e.Def.Name.ToUpperInvariant()}  {e.Hp}/{e.Def.Hp}";
+            if (e.Armor > 0 || e.Def.Armor > 0) lines.Add(($"Armor {e.Armor}{(e.Armor < e.Def.Armor ? $" (of {e.Def.Armor})" : "")}", Ui.TextDim));
+            foreach (var (name, ticks, s) in new (string, int, School)[]
+            {
+                ("Soaked", e.Def.Tidebearer ? 0 : e.Soaked, School.Tide), ("Burning", e.Burning, School.Flame), ("Charged", e.Charged, School.Storm), ("Frozen", e.Frozen, School.Frost),
+                ($"Chilled ×{e.Chill}", e.ChillT, School.Frost), ("Ironclad", e.Ironclad, School.Iron), ("Blighted", e.Blighted, School.Blight), ("Bound", e.BondT, School.Link),
+                ("Dilated", e.Dilated, School.Time), ($"Illuminated ×{e.Lum}", e.LumT, School.Astral), ("Grounded", e.Grounded, School.Force),
+            })
+                if (ticks > 0) lines.Add(($"{name} {Content.Sec(ticks)}", Pal.Of(s, 2)));
+            if (e.Echo > 0) lines.Add(($"Echoed ×{e.Echo}", Pal.Of(School.Time, 2)));
+            if (e.RedHot) lines.Add(("Red-Hot", new Color("ff8a3a")));
+            lines.Add((e.Def.Rule, Ui.TextDim));
+        }
+        else
+        {
+            int t = view.Hover;
+            if (world.Surf[t] == Surface.Dry && world.Steam[t] == 0 && world.Spike[t] == 0) return;
+            title = "GROUND";
+            if (world.Surf[t] != Surface.Dry) lines.Add(($"{world.Surf[t]} {(world.SurfT[t] == 0 ? "(lasting)" : Content.Sec(world.SurfT[t]))}", Ui.Text));
+            if (world.Steam[t] > 0) lines.Add(($"Steam {Content.Sec(world.Steam[t])}", Ui.Text));
+            if (world.Spike[t] != 0) lines.Add(("Iron Spike", Pal.Of(School.Iron, 2)));
+        }
+        var at = o.GetLocalMousePosition() + new Vector2(22, 18);
+        float w = 300, h = 40 + lines.Count * 24;
+        at = new Vector2(Mathf.Min(at.X, o.Size.X - w - 6), Mathf.Min(at.Y, o.Size.Y - h - 6));
+        var box = new Rect2(at, new Vector2(w, h));
+        o.DrawRect(box, new Color(0.04f, 0.06f, 0.1f, 0.94f));
+        o.DrawRect(box.Grow(-0.5f), Ui.Gold, false, 1);
+        o.DrawString(Ui.CinzelBold, at + new Vector2(14, 26), title, HorizontalAlignment.Left, w - 28, 16, Ui.Text);
+        for (int i = 0; i < lines.Count; i++)
+            o.DrawString(Ui.Italic, at + new Vector2(14, 52 + i * 24), lines[i].Item1, HorizontalAlignment.Left, w - 28, 19, lines[i].Item2);
+    }
+
+    // ---------- dev: drive the real input path (keys, clicks) through a whole level ----------
+
+    public Vector2 PadScreen(int x, int y) => GetGlobalTransform() * (mapOrigin + new Vector2(x + 0.5f, y + 0.5f) * WorldView.T * scale);
+    public bool IsPrep => Prep && !modal.Visible;
+    public bool IsDone => done;
+
+    // ---------- dev: drop into a mid-wave moment (for screenshots and showcases) ----------
+
+    public void Showcase(Solution s, int waveIndex, double seconds, int select)
+    {
+        board = s.For(waveIndex).Clone();
+        wave = waveIndex;
+        for (int i = 0; i < waveIndex; i++) results.Add(new WaveResult(i, 0, new Stats(), null, level.Lives));
+        world = new World(level, wave, board, Lives);
+        int ticks = (int)(seconds * Content.Tps);
+        for (int i = 0; i < ticks && !world.Done; i++) { world.Step(); if (i > ticks - 10) { Discover(world.Fx); view.Absorb(world.Fx); } }
+        selected = select;
+        banner = ("", "", -99);
+    }
+}

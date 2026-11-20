@@ -1,19 +1,31 @@
 {
   "name": "First Rain",
+  "hint": "Every school is open to you. Start simple: Tide soaks, and Storm runs through anything wet.",
   "gold": 150,
-  "spells": ["tide", "storm"],
   "map": [
-    "################",
-    "S.....~~~......#",
-    "###o###o###o##.#",
-    "#..............#",
-    "#.##o###o###o###",
-    "#..............G",
-    "################"
+    "TTTTTTTTTTTTTTTTTTTTTT",
+    "TTTTT##TTTTTTTwwwTTTTT",
+    "TTT#R###TT###wwwww#TTT",
+    "TT###I###########TTTTT",
+    "S.........~~~......#TT",
+    "T#R#o###o###o###o#.#TT",
+    "TT#................#TT",
+    "TT#.##o###o###o###o##T",
+    "TT#................GTT",
+    "TTT###R####www###I#TTT",
+    "TTTT#####H##wwww###TTT",
+    "TTTTTT####TTTwwTTTTTTT",
+    "TTTTTTTTTTTTTTTTTTTTTT"
   ],
   "waves": [
-    { "groups": [ { "enemy": "swarmer", "count": 10, "every": 0.5 } ] },
-    { "income": 60, "groups": [ { "enemy": "swarmer", "count": 18, "every": 0.35 } ] },
-    { "income": 60, "groups": [ { "enemy": "swarmer", "count": 40, "every": 0.2 } ] }
+    { "groups": [ { "enemy": "hollow", "count": 10, "every": 0.6 } ] },
+    { "income": 60, "groups": [ { "enemy": "hollow", "count": 16, "every": 0.45 } ] },
+    { "income": 60, "groups": [ { "enemy": "hollow", "count": 24, "every": 0.35 } ] },
+    { "income": 70, "groups": [
+      { "enemy": "hollow", "count": 20, "every": 0.4 },
+      { "enemy": "wisp", "count": 6, "every": 1.0, "delay": 3 } ] },
+    { "income": 80, "groups": [
+      { "enemy": "hollow", "count": 30, "every": 0.3 },
+      { "enemy": "juggernaut", "count": 2, "every": 4, "delay": 2 } ] }
   ]
 }

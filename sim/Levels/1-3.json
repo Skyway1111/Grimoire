@@ -1,27 +1,46 @@
 {
   "name": "Glass Lake",
-  "gold": 220,
-  "spells": ["tide", "storm", "flame", "frost"],
-  "apparatus": ["wall", "conduit"],
+  "hint": "Freeze the soaked, then strike them with Iron. Juggernaut plate shrugs off small hits.",
+  "gold": 200,
   "map": [
-    "################",
-    "S.....o#########",
-    "#####.##########",
-    "###o.......o####",
-    "####..~~~..#####",
-    "###o..~~~..o####",
-    "####.......#####",
-    "##########.#####",
-    "#########o.....G",
-    "################"
+    "TTTTTTTTTTTTTTTTTTTTTT",
+    "TTT##R###TTTTTT###TTTT",
+    "S.....o#####I#####TTTT",
+    "T####.###o###########T",
+    "TT#o.........o####TTTT",
+    "TTT#..~~~~~..#####TTTT",
+    "TT#o..~~~~~..o#wwwTTTT",
+    "TTT#..~~~~~..#wwwwTTTT",
+    "TT#o.........o##wwTTTT",
+    "TTT#########.####TTTTT",
+    "TTTT#######o.......G#T",
+    "TTTTTT###R####o###TTTT",
+    "TTTTTTTTTTTTTTTTTTTTTT"
   ],
   "waves": [
-    { "groups": [ { "enemy": "swarmer", "count": 16, "every": 0.35 } ] },
-    { "income": 80, "groups": [
+    { "groups": [ { "enemy": "hollow", "count": 16, "every": 0.35 } ] },
+    { "income": 60, "groups": [
       { "enemy": "juggernaut", "count": 3, "every": 2.5 },
-      { "enemy": "swarmer", "count": 16, "every": 0.3, "delay": 3 } ] },
+      { "enemy": "hollow", "count": 17, "every": 0.3, "delay": 3 } ] },
+    { "income": 60, "groups": [
+      { "enemy": "juggernaut", "count": 7, "every": 2 },
+      { "enemy": "hollow", "count": 33, "every": 0.25, "delay": 1 } ] },
+    { "income": 60, "groups": [
+      { "enemy": "wisp", "count": 14, "every": 0.6 },
+      { "enemy": "hollow", "count": 23, "every": 0.3, "delay": 2 } ] },
+    { "income": 70, "groups": [
+      { "enemy": "juggernaut", "count": 10, "every": 1.5 },
+      { "enemy": "warden", "count": 5, "every": 2, "delay": 3 } ] },
+    { "income": 70, "groups": [
+      { "enemy": "tideborn", "count": 8, "every": 1.5 },
+      { "enemy": "hollow", "count": 38, "every": 0.2, "delay": 2 } ] },
     { "income": 80, "groups": [
-      { "enemy": "juggernaut", "count": 6, "every": 2 },
-      { "enemy": "swarmer", "count": 30, "every": 0.25, "delay": 1 } ] }
+      { "enemy": "juggernaut", "count": 13, "every": 1.2 },
+      { "enemy": "wisp", "count": 13, "every": 0.8, "delay": 4 } ] },
+    { "income": 90, "groups": [
+      { "enemy": "juggernaut", "count": 11, "every": 1.5 },
+      { "enemy": "hollow", "count": 54, "every": 0.2 },
+      { "enemy": "warden", "count": 8, "every": 1.5, "delay": 5 },
+      { "enemy": "wisp", "count": 11, "every": 1, "delay": 8 } ] }
   ]
 }

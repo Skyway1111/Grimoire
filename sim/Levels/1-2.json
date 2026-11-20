@@ -1,21 +1,38 @@
 {
   "name": "Kiln Road",
+  "hint": "Fire on water boils into steam, and steam soaks even the air. Tideborn leave puddles wherever they walk.",
   "gold": 190,
-  "spells": ["tide", "storm", "flame"],
   "map": [
-    "################",
-    "S..~~..........#",
-    "#####o#####o##.#",
-    "#.......~~.....#",
-    "#.#####o########",
-    "#...~~.........G",
-    "################"
+    "TTTTTTTTTTTTTTTTTTTTTT",
+    "TTT#####TTTTTT##R##TTT",
+    "T#####o####o#####o##TT",
+    "S..~~.........~~.....T",
+    "TT#R####o####o####.#TT",
+    "TT#......~~........#TT",
+    "TT#.##o####o####o###TT",
+    "TT#..........~~.....G#",
+    "TT##I###R####wwww##TTT",
+    "TTT#####H###wwwww#TTTT",
+    "TTTT###TTTTTTwwwTTTTTT",
+    "TTTTTTTTTTTTTTTTTTTTTT",
+    "TTTTTTTTTTTTTTTTTTTTTT"
   ],
   "waves": [
-    { "groups": [ { "enemy": "swarmer", "count": 16, "every": 0.3 } ] },
-    { "income": 50, "groups": [ { "enemy": "swarmer", "count": 36, "every": 0.25 } ] },
+    { "groups": [ { "enemy": "hollow", "count": 16, "every": 0.35 } ] },
     { "income": 50, "groups": [
-      { "enemy": "swarmer", "count": 24, "every": 0.2 },
-      { "enemy": "swarmer", "count": 24, "every": 0.2, "delay": 8 } ] }
+      { "enemy": "hollow", "count": 24, "every": 0.3 },
+      { "enemy": "tideborn", "count": 2, "every": 3, "delay": 2 } ] },
+    { "income": 60, "groups": [ { "enemy": "hollow", "count": 34, "every": 0.25 } ] },
+    { "income": 60, "groups": [
+      { "enemy": "tideborn", "count": 5, "every": 2.5 },
+      { "enemy": "hollow", "count": 23, "every": 0.3, "delay": 1 } ] },
+    { "income": 70, "groups": [
+      { "enemy": "warden", "count": 5, "every": 2 },
+      { "enemy": "hollow", "count": 28, "every": 0.25, "delay": 2 } ] },
+    { "income": 80, "groups": [
+      { "enemy": "hollow", "count": 28, "every": 0.2 },
+      { "enemy": "hollow", "count": 28, "every": 0.2, "delay": 8 },
+      { "enemy": "tideborn", "count": 5, "every": 2, "delay": 4 },
+      { "enemy": "warden", "count": 3, "every": 3, "delay": 6 } ] }
   ]
 }

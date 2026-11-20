@@ -51,13 +51,14 @@ static void RunSolution(Level lv, string path)
     Console.WriteLine($"{lv.Id} {lv.Name}");
     foreach (var w in r.Waves)
         foreach (var (line, i) in w.Lines().Select((l, i) => (l, i))) Console.WriteLine(i == 0 ? line : "        " + line);
-    Console.WriteLine(r.Solved ? $"SOLVED  gold {r.Gold}  time {Sec(r.Ticks)}  footprint {r.Footprint}" : "FAILED");
+    Console.WriteLine(r.Solved ? $"SOLVED  gold {r.Gold}  time {Sec(r.Ticks)}  footprint {r.Footprint}  lives {r.LivesLeft}/{lv.Lives}" : "FAILED");
 }
 
 static void Sweep(Level lv, int n, int seed)
 {
     var pads = Enumerable.Range(0, lv.Map.Length).Where(t => lv.Map[t] == Terrain.Pad).ToArray();
     var sockets = Socket.All(lv.Spells).ToArray();
+    var supports = Enum.GetValues<Support>();
     var rng = new Random(seed);
     var seen = new HashSet<string>();
     var sols = new List<Solution>();
@@ -73,6 +74,8 @@ static void Sweep(Level lv, int n, int seed)
             foreach (int t in pads.OrderBy(_ => rng.Next()))
             {
                 var sock = sockets[rng.Next(sockets.Length)];
+                // A third of pedestals get a support; drop it if it doesn't fit the spell (Split on an unaimed one).
+                if (rng.Next(3) == 0 && (sock with { A = supports[rng.Next(supports.Length)] }) is { Error: null } withSupport) sock = withSupport;
                 if (!b.Pedestals.ContainsKey(t) && rng.Next(2) == 0 && b.Cost + sock.Cost <= lv.Budget(w)) b.Pedestals[t] = sock;
             }
             if (w == 0 || b.Pedestals.Count != before) s.From[w] = b;
@@ -92,10 +95,11 @@ static void Sweep(Level lv, int n, int seed)
     Histogram("footprint", won.Select(i => results[i].Footprint).ToArray(), v => $"{v}");
 
     Console.WriteLine("\nsocket            in wins   in all   lift");
-    string[] Has(int i) => sols[i].From.Values.SelectMany(b => b.Pedestals.Values).Select(p => p.ToString()).Distinct().ToArray();
+    string[] Has(int i) => sols[i].From.Values.SelectMany(b => b.Pedestals.Values)
+        .SelectMany(p => p.Supports.Select(x => $"/{x}").Prepend((p with { A = null, B = null }).ToString())).Distinct().ToArray();
     var all = Enumerable.Range(0, sols.Count).Select(Has).ToArray();
     // Top = candidates for dominance; bottom = sockets failing the many-uses test (magic.md).
-    var table = sockets.Select(x => x.ToString())
+    var table = sockets.Select(x => x.ToString()).Concat(supports.Select(x => $"/{x}"))
         .Select(x => (Name: x, Win: won.Count(i => all[i].Contains(x)) / (double)won.Length, All: all.Count(h => h.Contains(x)) / (double)sols.Count))
         .OrderByDescending(x => x.Win / Math.Max(x.All, 1e-9)).ToArray();
     foreach (var (row, i) in table.Select((r, i) => (r, i)).Where(x => x.i < 6 || x.i >= table.Length - 4))

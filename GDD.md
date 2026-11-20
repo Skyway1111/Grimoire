@@ -161,7 +161,7 @@ Each handcrafted level consists of:
 3. **Environmental Landmarks:** Free *Water Springs*, directional *Wind Tunnels*, *Chasms* (knockback kills / Flyer shortcuts), and *Split Lanes*.
 
 ### Campaign & Discovery Progression
-- **Act 1 (Foundations):** Introduces *Tide, Storm, Flame, Frost* + basic walls/conduits. Players discover Conduct, Steam, Flash Freeze, and Ice naturally.
+- **Act 1 (Foundations):** The vertical slice opens all ten schools and six supports for exploration across four levels (*First Rain, Kiln Road, Glass Lake, The Sunken Causeway*). In the full campaign it introduces *Tide, Storm, Flame, Frost* + basic walls/conduits, and the rest arrive in Acts 2–3.
 - **Act 2 (Matter & Force):** Introduces *Iron, Entropy, Force* + Dams & Flat-Armor enemies. Unlocks Shatter, Detonate, Wall-Slam, and Red-Hot Iron.
 - **Act 3 (Arcane Laws):** Introduces *Sympathy, Chrono, Astral* + Prism Pillars & complex multi-lane puzzles. Every prior Act's spells retroactively explode in possibility.
 - **The Discovery Grimoire:** Starts mostly obscured (`[Wet] + [???] = ???`). Triggering a new reaction live in combat logs it into the Grimoire with a micro-diagram and flavor line.
@@ -173,6 +173,8 @@ Each handcrafted level consists of:
 
 - **Flat Armor:** `Damage = max(1, Hit - FlatArmor)` — makes nonlinear scaling (*Overcharge*, *Iron*, *Shatter*, *Detonate*) mathematically distinct from rapid-tick damage (*Burning*, *Storm*, *Rapid*).
 - **Density Scaling:** Grouping enemies via *Force*, *Walls*, or *Blight* multiplies contact spread, AoE shatter, and chain arcs.
+
+Act 1 fields Hollows (swarmers), Juggernauts, Wisps (flyers), Wardens (spell-wards), Tideborn (water-bearers), and the Hollow King.
 
 | Archetype | Physical Rule | Systemic Counters (Multiple Viable Paths) |
 |---|---|---|
@@ -187,6 +189,7 @@ Each handcrafted level consists of:
 
 ## 10. Failure, Iteration & Optimization Metrics
 
+- **Lives:** 20 per level. A leak costs the enemy's weight (Hollow 1, Juggernaut 3, Hollow King 10); a wave that empties them falls and rewinds with lives restored.
 - **Zero-Punishment Loop:** If a wave leaks, players see a concise **Lab Diagnostic** (*"3x Juggernauts blocked 82% of Burning ticks with 15 Flat Armor"*) alongside a 1-click **Retry Wave (Edit Board)** button.
 - **Playback Controls:** Tactical Pause, `0.5x / 1x / 2x` speed, and tile/enemy hover inspection showing active states and timers.
 - **Opus Magnum Report (Post-Level):**
@@ -200,5 +203,6 @@ Each handcrafted level consists of:
 - [ ] **UI/UX Paper Screens:** Map/Prep HUD, Pedestal Socket Inspector (Carrier + Infusion + Supports), Discovery Grimoire, Crucible TFT Shop overlay, and Post-Level Alchemist Report.
 - [x] **Numerical Prototype / First 3 Levels:** Act 1 schools, stats, and reactions in `sim/`; levels 1-1 to 1-3. Tune with `sim sweep`.
 - [x] **Playable Prototype:** Godot front end in `game/` (socketing, apparatus, retry, speed, hover inspection, Grimoire).
-- [ ] **Act 1 polish:** Lab Diagnostic wording, level difficulty curve from sweep histograms, Copper Conduit charge storage, Wildfire gap-leaping.
+- [x] **Act 1 vertical slice:** all ten schools, supports (Rapid, Overcharge, Amplify, Lingering, Split, Trigger), fifteen reactions, six enemy archetypes, lives, pixel-art world, HUD, Grimoire, Opus Magnum report, procedural audio.
+- [ ] **Act 1 polish:** difficulty curve from sweep histograms, Copper Conduit charge storage, Wildfire gap-leaping, Wall-Slam, Prism Pillars.
 - [ ] **Act 2:** Iron, Entropy, Force; Shatter, Detonate, Wall-Slam, Red-Hot Iron; Juggernaut counters beyond freezing.

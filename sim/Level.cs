@@ -12,8 +12,11 @@ public sealed record Wave(int Income, Group[] Groups);
 public sealed class Level
 {
     public required string Id, Name;
-    public required int W, H, Gold;
+    public string? Hint;
+    public required int W, H, Gold, Lives;
     public required Terrain[] Map;
+    /// The map as written; the view reads decoration glyphs from it ('#' and any unknown glyph are Rock to the sim).
+    public required string[] Rows;
     public required int[] Spawns;
     public required School[] Spells;
     public required bool Walls, Conduits;
@@ -66,7 +69,7 @@ public sealed class Level
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    sealed record LevelJson(string Name, int Gold, string[] Map, string[] Spells, string[]? Apparatus, WaveJson[] Waves);
+    sealed record LevelJson(string Name, int Gold, string[] Map, WaveJson[] Waves, string[]? Spells, string[]? Apparatus, int Lives = Content.Lives, string? Hint = null);
     sealed record WaveJson(GroupJson[] Groups, int Income = 0);
     sealed record GroupJson(string Enemy, int Count, double Every = 0, double Delay = 0, int Spawn = 0);
 
@@ -85,11 +88,11 @@ public sealed class Level
         static int T(double sec) => (int)Math.Round(sec * Content.Tps);
         return new Level
         {
-            Id = id, Name = j.Name, W = w, H = h, Gold = j.Gold, Map = map,
+            Id = id, Name = j.Name, Hint = j.Hint, W = w, H = h, Gold = j.Gold, Lives = j.Lives, Map = map, Rows = j.Map,
             Spawns = Enumerable.Range(0, map.Length).Where(t => map[t] == Terrain.Spawn).ToArray(),
-            Spells = j.Spells.Select(s => Enum.Parse<School>(s, true)).ToArray(),
-            Walls = j.Apparatus?.Contains("wall") ?? false,
-            Conduits = j.Apparatus?.Contains("conduit") ?? false,
+            Spells = j.Spells?.Select(s => Enum.Parse<School>(s, true)).ToArray() ?? Content.AllSchools,
+            Walls = j.Apparatus?.Contains("wall") ?? true,
+            Conduits = j.Apparatus?.Contains("conduit") ?? true,
             Waves = j.Waves.Select(wv => new Wave(wv.Income, wv.Groups.Select(g =>
                 new Group(Content.Enemies[g.Enemy], g.Count, T(g.Every), T(g.Delay), g.Spawn)).ToArray())).ToArray(),
         };
