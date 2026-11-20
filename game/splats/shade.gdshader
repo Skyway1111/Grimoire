@@ -10,7 +10,7 @@ void vertex() {
 	kernel = VERTEX.xy * 4.9;
 	vec3 normal;
 	float extent;
-	VERTEX = project_splat(MODELVIEW_MATRIX, kernel, normal, extent);
+	VERTEX = project_splat(MODELVIEW_MATRIX, kernel, 0.0, normal, extent);
 	shade = COLOR;
 }
 

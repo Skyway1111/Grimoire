@@ -17,8 +17,10 @@ uniform vec3 u_lamp = vec3(1.0, 0.52, 0.18);
 
 instance uniform vec4 tint : source_color = vec4(1.0);
 instance uniform vec3 gait = vec3(0.0);
+// Art pixels of outline: the model drawn again, swollen and set back, in flat tint, so only its rim shows.
+instance uniform float halo = 0.0;
 
-const float FOLIAGE = 1.0, METAL = 2.0, GLOW = 3.0, FX = 4.0, SMOKE = 5.0, FLAT = 6.0;
+const float FOLIAGE = 1.0, METAL = 2.0, GLOW = 3.0, FX = 4.0, SMOKE = 5.0, FLAT = 6.0, HALO = 7.0;
 const vec3 SUN = vec3(-0.48, 0.77, 0.42);
 const float BAYER[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
 
@@ -31,7 +33,8 @@ void vertex() {
 	kernel = VERTEX.xy * 3.6;
 	vec3 normal;
 	float extent;
-	vec3 vpos = project_splat(MODELVIEW_MATRIX, kernel, normal, extent);
+	vec3 vpos = project_splat(MODELVIEW_MATRIX, kernel, halo * 2.0 / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y), normal, extent);
+	vpos.z -= 0.14 * sign(halo);
 	vec4 clip = PROJECTION_MATRIX * vec4(MODELVIEW_MATRIX[3].xyz, 1.0);
 	if (extent < 0.0025 || any(greaterThan(abs(clip.xy / max(abs(clip.w), 1e-5)), vec2(1.16)))) {
 		VERTEX = vec3(0.0, 0.0, 100.0);
@@ -50,7 +53,10 @@ void vertex() {
 		VERTEX = vpos;
 
 		cover = COLOR.b * 2.0;
-		if (kind >= FX) {
+		if (halo > 0.0) {
+			lit = vec3(0.0, 0.0, HALO);
+			shift = tint.rgb;
+		} else if (kind >= FX) {
 			lit = vec3(COLOR.r, COLOR.g, kind);
 			shift = vec3(1.0);
 		} else if (kind == GLOW) {
@@ -90,6 +96,10 @@ void vertex() {
 
 void fragment() {
 	float d2 = dot(kernel, kernel);
+	if (lit.z == HALO) {
+		if (d2 > 3.0) discard;
+		ALBEDO = shift;
+	} else {
 	ivec2 q = ivec2(FRAGCOORD.xy) & ivec2(3);
 	float bayer = (BAYER[q.y * 4 + q.x] + 0.5) / 16.0;
 	if (d2 > 2.75 + 0.25 * (float(q.x & 1) + 2.0 * float(q.y & 1))) discard;
@@ -114,4 +124,5 @@ void fragment() {
 		color = min(shift.r, min(shift.g, shift.b)) > 0.97 * max(shift.r, max(shift.g, shift.b)) ? color * (0.85 + 0.35 * v) : crest;
 	} else if (lit.z < FX) color *= shift;
 	ALBEDO = color;
+	}
 }

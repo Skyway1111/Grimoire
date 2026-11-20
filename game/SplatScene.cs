@@ -78,9 +78,20 @@ public partial class SplatScene : Node3D
     float yaw, pitch, zoom, targetYaw, targetPitch, targetZoom, sideShift;
     int frame;
 
+    // The model drawn again as its own glowing rim.
+    static MultiMeshInstance3D Outline(MultiMeshInstance3D model, Color color)
+    {
+        var rim = Draw(model.Multimesh);
+        rim.SetInstanceShaderParameter("halo", 1.6f);
+        rim.SetInstanceShaderParameter("tint", color);
+        model.AddChild(rim);
+        return rim;
+    }
+    static readonly Color Hostile = new(1.7f, 0.22f, 0.20f), Iced = new(0.5f, 1.2f, 1.7f);
+
     sealed record Pedestal(Node3D Root, Socket Socket, MultiMeshInstance3D Focus, MultiMeshInstance3D? Infusion, MultiMeshInstance3D? Halo);
 
-    sealed record Actor(string Key, Node3D Root, MultiMeshInstance3D Model, MultiMeshInstance3D Ice)
+    sealed record Actor(string Key, Node3D Root, MultiMeshInstance3D Model, MultiMeshInstance3D Rim, MultiMeshInstance3D Ice)
     {
         public float Angle;
         public int Frame;
@@ -838,8 +849,12 @@ public partial class SplatScene : Node3D
                 tower?.Root.QueueFree();
                 var root = new Node3D { Name = $"Pedestal_{t}", Position = Tile(t) };
                 stage.AddChild(root);
-                root.AddChild(Model("plinth"));
+                var glow = Pal.Glow(socket.Carrier, 1.5f);
+                var plinth = Model("plinth");
+                root.AddChild(plinth);
+                Outline(plinth, glow);
                 var focus = Focus(root, socket.Carrier, socket.Resonant ? 1.18f : 0.98f);
+                Outline(focus, glow);
                 var infusion = socket.Hybrid ? Focus(root, socket.Infusion!.Value, 0.48f) : null;
                 MultiMeshInstance3D? halo = null;
                 if (socket.Resonant)
@@ -903,7 +918,7 @@ public partial class SplatScene : Node3D
         root.AddChild(model);
         root.AddChild(ice);
         stage.AddChild(root);
-        return new Actor(key, root, model, ice);
+        return new Actor(key, root, model, Outline(model, Hostile), ice);
     }
 
     void ReleaseActor(Actor actor)
@@ -962,7 +977,7 @@ public partial class SplatScene : Node3D
                 actor.Model.Rotation = new Vector3(0, actor.Angle, 0.10f * Mathf.Sin(stride));
                 float swing = Mathf.Sin(stride) * size;
                 var gait = new Vector3(Mathf.Sin(actor.Angle) * swing, swing, Mathf.Cos(actor.Angle) * swing);
-                if (actor.Gait != gait) { actor.Model.SetInstanceShaderParameter("gait", gait); actor.Gait = gait; }
+                if (actor.Gait != gait) { actor.Model.SetInstanceShaderParameter("gait", gait); actor.Rim.SetInstanceShaderParameter("gait", gait); actor.Gait = gait; }
                 actor.Model.Scale = Vector3.One * size;
                 shade.Ellipsoid(p + new Vector3(0.05f, 0.07f, 0.06f), new Vector3(0.16f, 0.004f, 0.14f) * size, new Color(0.16f, 0.17f, 0.30f, 0.9f));
                 // True 3D sculpted ice crystal prison encasing Frozen enemies!
@@ -975,7 +990,12 @@ public partial class SplatScene : Node3D
                 }
                 var tint = e.Frozen > 0 ? new Color("88d9ff") : e.RedHot ? new Color("ff9270") :
                     e.Blighted > 0 ? new Color("b9cd81") : e.Chill > 0 ? new Color("bcdbfa") : Colors.White;
-                if (actor.Tint != tint) { actor.Model.SetInstanceShaderParameter("tint", tint); actor.Tint = tint; }
+                if (actor.Tint != tint)
+                {
+                    actor.Model.SetInstanceShaderParameter("tint", tint);
+                    actor.Rim.SetInstanceShaderParameter("tint", e.Frozen > 0 ? Iced : Hostile);
+                    actor.Tint = tint;
+                }
             }
         expired.Clear();
         foreach (var (id, actor) in actors)
