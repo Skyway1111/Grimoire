@@ -1,0 +1,27 @@
+{
+  "name": "Glass Lake",
+  "gold": 220,
+  "spells": ["tide", "storm", "flame", "frost"],
+  "apparatus": ["wall", "conduit"],
+  "map": [
+    "################",
+    "S.....o#########",
+    "#####.##########",
+    "###o.......o####",
+    "####..~~~..#####",
+    "###o..~~~..o####",
+    "####.......#####",
+    "##########.#####",
+    "#########o.....G",
+    "################"
+  ],
+  "waves": [
+    { "groups": [ { "enemy": "swarmer", "count": 16, "every": 0.35 } ] },
+    { "income": 80, "groups": [
+      { "enemy": "juggernaut", "count": 3, "every": 2.5 },
+      { "enemy": "swarmer", "count": 16, "every": 0.3, "delay": 3 } ] },
+    { "income": 80, "groups": [
+      { "enemy": "juggernaut", "count": 6, "every": 2 },
+      { "enemy": "swarmer", "count": 30, "every": 0.25, "delay": 1 } ] }
+  ]
+}

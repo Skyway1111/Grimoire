@@ -1,0 +1,19 @@
+{
+  "name": "First Rain",
+  "gold": 150,
+  "spells": ["tide", "storm"],
+  "map": [
+    "################",
+    "S.....~~~......#",
+    "###o###o###o##.#",
+    "#..............#",
+    "#.##o###o###o###",
+    "#..............G",
+    "################"
+  ],
+  "waves": [
+    { "groups": [ { "enemy": "swarmer", "count": 10, "every": 0.5 } ] },
+    { "income": 60, "groups": [ { "enemy": "swarmer", "count": 18, "every": 0.35 } ] },
+    { "income": 60, "groups": [ { "enemy": "swarmer", "count": 40, "every": 0.2 } ] }
+  ]
+}

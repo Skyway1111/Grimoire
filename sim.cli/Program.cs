@@ -1,0 +1,120 @@
+using Grimoire;
+using static Grimoire.Content;
+
+switch (args.FirstOrDefault())
+{
+    case "levels":
+        foreach (var id in Level.All) Console.WriteLine($"{id,-6} {Level.Load(id).Name}");
+        break;
+    case "show" when args.Length >= 2:
+        Show(Level.Load(args[1]), args.Length > 2 ? args[2] : null);
+        break;
+    case "run" when args.Length >= 3:
+        RunSolution(Level.Load(args[1]), args[2]);
+        break;
+    case "sweep" when args.Length >= 2:
+        Sweep(Level.Load(args[1]), args.Length > 2 ? int.Parse(args[2]) : 20000, args.Length > 3 ? int.Parse(args[3]) : 1);
+        break;
+    default:
+        Console.WriteLine("""
+            sim levels                        list built-in levels
+            sim show  <level> [solution]      map with coordinates (and board)
+            sim run   <level> <solution>      play every wave, print the lab report
+            sim sweep <level> [n] [seed]      random boards -> histograms + dominant sockets
+            """);
+        break;
+}
+
+static void Show(Level lv, string? path)
+{
+    var b = path == null ? new Board() : Solution.Parse(lv, File.ReadAllText(path)).For(lv.Waves.Length - 1);
+    Console.WriteLine($"{lv.Id} {lv.Name}   gold {lv.Gold}   spells {string.Join(" ", lv.Spells)}");
+    Console.WriteLine("   " + string.Concat(Enumerable.Range(0, lv.W).Select(x => x % 10)));
+    for (int y = 0; y < lv.H; y++)
+    {
+        var row = Enumerable.Range(0, lv.W).Select(x =>
+        {
+            int t = y * lv.W + x;
+            if (b.Pedestals.TryGetValue(t, out var s)) return s.Resonant ? char.ToUpper(s.Carrier.ToString()[0]) : char.ToLower(s.Carrier.ToString()[0]);
+            if (b.Walls.Contains(t)) return 'W';
+            if (b.Conduits.Contains(t)) return '=';
+            return " .o~SG"[(int)lv.Map[t]] is var c && c == ' ' ? '#' : c;
+        });
+        Console.WriteLine($"{y,2} {string.Concat(row)}");
+    }
+    foreach (var (t, s) in b.Pedestals) Console.WriteLine($"   {t % lv.W},{t / lv.W}  {s}");
+}
+
+static void RunSolution(Level lv, string path)
+{
+    var r = Run.Level(lv, Solution.Parse(lv, File.ReadAllText(path)));
+    Console.WriteLine($"{lv.Id} {lv.Name}");
+    foreach (var w in r.Waves)
+        foreach (var (line, i) in w.Lines().Select((l, i) => (l, i))) Console.WriteLine(i == 0 ? line : "        " + line);
+    Console.WriteLine(r.Solved ? $"SOLVED  gold {r.Gold}  time {Sec(r.Ticks)}  footprint {r.Footprint}" : "FAILED");
+}
+
+static void Sweep(Level lv, int n, int seed)
+{
+    var pads = Enumerable.Range(0, lv.Map.Length).Where(t => lv.Map[t] == Terrain.Pad).ToArray();
+    var sockets = Socket.All(lv.Spells).ToArray();
+    var rng = new Random(seed);
+    var seen = new HashSet<string>();
+    var sols = new List<Solution>();
+    for (int k = 0; k < n * 20 && sols.Count < n; k++)
+    {
+        // Grow a board wave by wave, spending each wave's budget on random sockets.
+        var s = new Solution();
+        var b = new Board();
+        for (int w = 0; w < lv.Waves.Length; w++)
+        {
+            b = b.Clone();
+            int before = b.Pedestals.Count;
+            foreach (int t in pads.OrderBy(_ => rng.Next()))
+            {
+                var sock = sockets[rng.Next(sockets.Length)];
+                if (!b.Pedestals.ContainsKey(t) && rng.Next(2) == 0 && b.Cost + sock.Cost <= lv.Budget(w)) b.Pedestals[t] = sock;
+            }
+            if (w == 0 || b.Pedestals.Count != before) s.From[w] = b;
+        }
+        if (seen.Add(s.ToJson(lv))) sols.Add(s);
+    }
+
+    var results = new LevelResult[sols.Count];
+    var clock = System.Diagnostics.Stopwatch.StartNew();
+    Parallel.For(0, sols.Count, i => results[i] = Run.Level(lv, sols[i], stopOnFail: true));
+    var won = Enumerable.Range(0, sols.Count).Where(i => results[i].Solved).ToArray();
+    Console.WriteLine($"{lv.Id} {lv.Name}: solved {won.Length} / {sols.Count} distinct boards ({clock.Elapsed.TotalSeconds:0.0}s)");
+    if (won.Length == 0) return;
+
+    Histogram("gold", won.Select(i => results[i].Gold).ToArray(), v => $"{v}");
+    Histogram("time", won.Select(i => results[i].Ticks).ToArray(), Sec);
+    Histogram("footprint", won.Select(i => results[i].Footprint).ToArray(), v => $"{v}");
+
+    Console.WriteLine("\nsocket            in wins   in all   lift");
+    string[] Has(int i) => sols[i].From.Values.SelectMany(b => b.Pedestals.Values).Select(p => p.ToString()).Distinct().ToArray();
+    var all = Enumerable.Range(0, sols.Count).Select(Has).ToArray();
+    // Top = candidates for dominance; bottom = sockets failing the many-uses test (magic.md).
+    var table = sockets.Select(x => x.ToString())
+        .Select(x => (Name: x, Win: won.Count(i => all[i].Contains(x)) / (double)won.Length, All: all.Count(h => h.Contains(x)) / (double)sols.Count))
+        .OrderByDescending(x => x.Win / Math.Max(x.All, 1e-9)).ToArray();
+    foreach (var (row, i) in table.Select((r, i) => (r, i)).Where(x => x.i < 6 || x.i >= table.Length - 4))
+        Console.WriteLine((i == table.Length - 4 && table.Length > 10 ? "...\n" : "") + $"{row.Name,-16} {row.Win,7:P0} {row.All,8:P0} {row.Win / Math.Max(row.All, 1e-9),6:0.0}x");
+
+    foreach (var (label, key) in new (string, Func<LevelResult, int>)[] { ("gold", r => r.Gold), ("time", r => r.Ticks), ("footprint", r => r.Footprint) })
+    {
+        int best = won.MinBy(i => (key(results[i]), results[i].Ticks))!;
+        Console.WriteLine($"\nbest {label}: gold {results[best].Gold}  time {Sec(results[best].Ticks)}  footprint {results[best].Footprint}");
+        Console.WriteLine(sols[best].ToJson(lv).ReplaceLineEndings(" ").Replace("  ", ""));
+    }
+}
+
+static void Histogram(string name, int[] v, Func<int, string> fmt)
+{
+    int lo = v.Min(), hi = v.Max(), bins = Math.Min(10, hi - lo + 1), width = (hi - lo) / bins + 1;
+    var counts = new int[bins];
+    foreach (int x in v) counts[Math.Min(bins - 1, (x - lo) / width)]++;
+    Console.WriteLine($"\n{name}");
+    for (int i = 0; i < bins; i++)
+        Console.WriteLine($"  {fmt(lo + i * width),8} {new string('#', (int)Math.Ceiling(40.0 * counts[i] / counts.Max()))} {counts[i]}");
+}

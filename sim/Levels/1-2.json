@@ -1,0 +1,21 @@
+{
+  "name": "Kiln Road",
+  "gold": 190,
+  "spells": ["tide", "storm", "flame"],
+  "map": [
+    "################",
+    "S..~~..........#",
+    "#####o#####o##.#",
+    "#.......~~.....#",
+    "#.#####o########",
+    "#...~~.........G",
+    "################"
+  ],
+  "waves": [
+    { "groups": [ { "enemy": "swarmer", "count": 16, "every": 0.3 } ] },
+    { "income": 50, "groups": [ { "enemy": "swarmer", "count": 36, "every": 0.25 } ] },
+    { "income": 50, "groups": [
+      { "enemy": "swarmer", "count": 24, "every": 0.2 },
+      { "enemy": "swarmer", "count": 24, "every": 0.2, "delay": 8 } ] }
+  ]
+}
