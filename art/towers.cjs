@@ -1,9 +1,9 @@
 // Pedestals, the ten school crests, and spell props.
-module.exports = ({ bake, glow, metal, TAU, upright, rotY, mul3, slate, darkStone, road, moss, darkIron, silver, bronze, obsidian, gold, ghost, moon, ember, toxic, dark }) => {
+module.exports = ({ finish, bake, glow, metal, TAU, upright, rotY, mul3, slate, darkStone, road, moss, darkIron, silver, bronze, obsidian, gold, ghost, moon, ember, toxic, dark }) => {
 // Crest materials: forged iron body, gilt filigree, and one grey glow ramp the school tint colours (dim enamel .. white-hot).
 const forge = metal(0x06080e, 0x0e121c, 0x181e2c, 0x262e40, 0x3a455b, 0x56637c, 0x8290a8);
-const gilt = metal(0x170e08, 0x2e1c0d, 0x523216, 0x7d5221, 0xab7a32, 0xd6aa4e, 0xf4d886, 0xfff3c4);
-const sig = glow(0x0b0b0b, 0x1d1d1d, 0x343434, 0x515151, 0x767676, 0xa1a1a1, 0xd1d1d1, 0xfcfcfc);
+const gilt = finish('gilt', metal(0x170e08, 0x2e1c0d, 0x523216, 0x7d5221, 0xab7a32, 0xd6aa4e, 0xf4d886, 0xfff3c4));
+const sig = finish('crystal', glow(0x0b0b0b, 0x1d1d1d, 0x343434, 0x515151, 0x767676, 0xa1a1a1, 0xd1d1d1, 0xfcfcfc));
 // Glow picks its ramp stop per splat (r is a stand-in so the bake keeps the picked stop): `fire` by facing +Z (hot core,
 // coloured rim), `shard` by a fixed upper-left key light (lit facets).
 const tone = (ramp, f) => ({ r: forge.r, em: true, tex: (x, y, z, ny, t, nx, nz) => ramp.r[Math.max(0, Math.min(ramp.r.length - 1, Math.round(f(nx, ny, nz, x, y, z))))] });

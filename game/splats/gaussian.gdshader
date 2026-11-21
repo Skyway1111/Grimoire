@@ -1,30 +1,37 @@
 shader_type spatial;
-render_mode unshaded, cull_disabled, skip_vertex_transform, shadows_disabled;
+render_mode unshaded, cull_disabled, skip_vertex_transform, shadows_disabled, fog_disabled;
 #include "res://splats/project.gdshaderinc"
 
-// Splat COLOR = (ramp row, baked light 0..1, baked lantern light, kind). Night, lamps and spells walk each
-// splat along its own material ramp; a splat is one dab of that ramp's color, its grain fixed to the splat.
-// Effect particles are unlit: COLOR.b is coverage (0.5 = solid, less thins it, more hardens the rim). FX glows and cools
-// along its ramp from core to rim, SMOKE only cools, FLAT is one stop.
+// A splat is one dab of its material ramp. COLOR = (ramp row + 256 kind, light, lantern, bounce), CUSTOM.xy = its
+// surface normal. Sky light is baked; the moon, lanterns, spell lights and the eye's angle walk the dab along its ramp
+// and add the glints its finish allows, so light wraps the sculpted form and changes as the camera orbits.
+// Effect particles are unlit: COLOR.g is heat along the ramp, COLOR.b coverage (0.5 = solid, less thins it, more
+// hardens the rim). FX glows and cools from core to rim, SMOKE only cools, FLAT is one stop.
 uniform sampler2D palette : source_color, filter_nearest;
+uniform sampler2D finishes : filter_nearest; // per row: (specular, gloss, anisotropy, fresnel), (sheen, translucency, metal, facet)
 uniform vec4 u_light_pos[16]; // xyz = world pos, w = 1 / radius
 uniform vec4 u_light_col[16]; // rgb = linear color, a = intensity
 uniform int u_light_count = 0;
-uniform float u_night = 0.66;
 uniform vec4 u_island = vec4(11.0, 6.5, 0.09, 0.15); // xz center, 1 / radii: darkness gathers outside
-uniform float u_grain = 0.55; // ramp stops of per-splat variation
+uniform float u_ambient = 0.85; // gain on the baked sky light
+uniform float u_moon = 0.26;    // ramp a surface facing the moon gains
+uniform float u_grain = 0.5;    // ramp stops of per-splat variation
 uniform vec3 u_lamp = vec3(1.0, 0.52, 0.18);
+uniform vec3 u_bounce = vec3(0.25, 0.85, 1.0);
 
 instance uniform vec4 tint : source_color = vec4(1.0);
-instance uniform vec3 gait = vec3(0.0);
+instance uniform vec4 rim = vec4(0.0); // light caught on the silhouette: rgb, strength
+instance uniform vec4 gait = vec4(0.0); // stride on xz, lift on y; w marks a flier (it only beats)
 
-const float FOLIAGE = 1.0, METAL = 2.0, GLOW = 3.0, FX = 4.0, SMOKE = 5.0, FLAT = 6.0;
-const vec3 SUN = vec3(-0.48, 0.77, 0.42);
+const int SOLID = 0, FOLIAGE = 1, LOOSE = 2, GLOW = 3, FX = 4, SMOKE = 5, FLAT = 6;
+const vec3 MOON = vec3(-0.5108, 0.8195, 0.2586);
+const vec3 MOONLIGHT = vec3(0.62, 0.78, 1.0);
 const float EDGE = 3.0; // kernel radius squared where a dab ends
 
 varying vec2 kernel;
 varying flat vec3 dab;   // the splat's color
 varying flat vec2 soft;  // coverage (0 = solid dab), falloff toward the rim
+varying flat uint code;  // what the resolve pass reads back: surface normal, or SOFT for no contour
 
 // Ramp row at position t (0..1), blended between neighbouring stops.
 vec3 ramp(int row, float t) {
@@ -42,69 +49,114 @@ vec3 emit(vec3 c, float gain) {
 	return pow(c / max(v, 1e-4), vec3(1.5)) * v * gain;
 }
 
+// Highlight where the half vector h meets the normal; anisotropy draws it out across the grain.
+float shine(vec3 n, vec3 grain, vec3 h, float gloss, float aniso) {
+	float gh = dot(grain, h);
+	return pow(mix(max(dot(n, h), 0.0), sqrt(max(1.0 - gh * gh, 0.0)), aniso), gloss) * (gloss + 6.0) * 0.03;
+}
+
 void vertex() {
 	kernel = VERTEX.xy * 3.6;
-	vec3 normal;
+	int packed = int(COLOR.r + 0.5), row = packed & 255, kind = packed >> 8;
+	vec3 world = MODEL_MATRIX[3].xyz;
+	vec3 eye = PROJECTION_MATRIX[3][3] == 0.0 ? normalize(INV_VIEW_MATRIX[3].xyz - world) : INV_VIEW_MATRIX[2].xyz;
+	// The splat's own matrix is lower triangular, so what is left of MODEL_MATRIX's last columns is the model's rotation.
+	mat3 model = mat3(MODEL_MATRIX);
+	vec3 e2 = normalize(model[2]), e1 = normalize(model[1] - e2 * dot(model[1], e2));
+	vec3 n = mat3(cross(e1, e2), e1, e2) * octahedral(INSTANCE_CUSTOM.xy);
+	float facing = dot(n, eye);
+
+	vec3 silhouette;
 	float pixels;
-	vec3 vpos = project_splat(MODELVIEW_MATRIX, PROJECTION_MATRIX, VIEWPORT_SIZE, kernel, 0.75, normal, pixels);
+	vec3 vpos = project_splat(MODELVIEW_MATRIX, PROJECTION_MATRIX, VIEWPORT_SIZE, kernel, 0.75, silhouette, pixels);
 	vec4 clip = PROJECTION_MATRIX * vec4(MODELVIEW_MATRIX[3].xyz, 1.0);
-	if (pixels < 0.12 || any(greaterThan(abs(clip.xy / max(abs(clip.w), 1e-5)), vec2(1.16)))) {
+	// Sculptures are closed, so a dab facing away is hidden behind one that faces us.
+	if (pixels < 0.12 || (kind == SOLID && facing < -0.3) || any(greaterThan(abs(clip.xy / max(abs(clip.w), 1e-5)), vec2(1.16)))) {
 		VERTEX = vec3(0.0, 0.0, 100.0);
 		dab = vec3(0.0);
 		soft = vec2(0.0);
+		code = 0u;
 	} else {
-		vec3 world = MODEL_MATRIX[3].xyz;
-		float kind = COLOR.a;
-		int row = int(COLOR.r + 0.5);
-		float grain = (fract(float(INSTANCE_ID) * 0.61803399) - 0.5) * u_grain / 6.0;
-		if (dot(gait, gait) > 1e-6)
-			vpos += mat3(VIEW_MATRIX) * vec3(gait.x * INSTANCE_CUSTOM.x,
-				max(0.0, gait.y * INSTANCE_CUSTOM.y) + gait.y * INSTANCE_CUSTOM.z, gait.z * INSTANCE_CUSTOM.x);
+		float seed = fract(float(INSTANCE_ID) * 0.61803399);
+		float grain = (seed - 0.5) * u_grain / 6.0;
+		if (dot(gait.xyz, gait.xyz) > 1e-6)
+			vpos += mat3(VIEW_MATRIX) * vec3(gait.x * INSTANCE_CUSTOM.z,
+				gait.w > 0.5 ? gait.y * INSTANCE_CUSTOM.w : max(0.0, gait.y * INSTANCE_CUSTOM.w), gait.z * INSTANCE_CUSTOM.z);
 		if (kind == FOLIAGE) {
 			float gust = sin(world.x * 1.55 + world.z * 0.95 + TIME * 1.35) + 0.38 * sin(world.y * 3.8 - TIME * 2.1 + world.x);
 			vpos += mat3(VIEW_MATRIX) * vec3(0.032, 0.013, 0.022) * gust;
 		}
 		VERTEX = vpos;
 		soft = vec2(0.0, 0.05);
+		code = normal_code(n);
+
+		vec4 fa = texelFetch(finishes, ivec2(0, row), 0), fb = texelFetch(finishes, ivec2(1, row), 0);
+		float gloss = exp2(2.0 + 7.0 * fa.y);
+		// A faceted finish tilts each dab its own way, so facets flash one by one as the eye moves.
+		vec3 ns = fb.a > 0.0 ? normalize(n + fb.a * 0.5 * (fract(seed * vec3(1.0, 57.0, 113.0)) - 0.5)) : n;
+		vec3 across = normalize(cross(n, abs(n.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+		vec3 glint = vec3(0.0);
+		float fresnel = pow(1.0 - clamp(facing, 0.0, 1.0), 2.5);
 
 		if (kind >= FX) {
 			vec3 c = ramp(row, COLOR.g + grain * 0.5);
 			float v = peak(c);
-			dab = kind == FX ? emit(c, 0.9 + 5.0 * v * v * v) : c;
+			dab = kind == FX ? emit(c, 0.8 + 3.2 * v * v * v) : c;
 			soft = vec2(COLOR.b * 2.0, kind == FLAT ? 0.0 : 0.11);
+			code = SOFT;
 		} else if (kind == GLOW) {
 			// A tint (crests, runes) gives a grey glow ramp its hue.
 			float pulse = 1.0 + 0.07 * sin(TIME * 3.4 + world.y * 5.2 + world.x * 1.7);
-			vec3 c = ramp(row, COLOR.g + grain);
+			vec3 c = ramp(row, float(int(COLOR.g + 0.5) & 127) / 127.0 + grain);
 			float v = peak(c);
 			bool grey = min(tint.r, min(tint.g, tint.b)) > 0.97 * peak(tint.rgb);
-			dab = emit(grey ? c : tint.rgb * v, (0.35 + 3.4 * v * v) * pulse);
+			vec3 hue = grey ? c : tint.rgb * v;
+			dab = emit(hue, (0.35 + 2.6 * v * v) * pulse);
+			// Glass and gems: a facet that mirrors the moon flashes, the rim drinks the sky.
+			glint = (hue / max(peak(hue), 1e-4) + 0.5) * fa.x * (shine(ns, across, normalize(MOON + eye), gloss, 0.0) * 0.6 + fa.a * fresnel * 0.35);
+			dab += glint;
 		} else {
-			vec3 n = normalize(transpose(mat3(VIEW_MATRIX)) * normal);
+			int lg = int(COLOR.g + 0.5);
+			float open = float(lg >> 7) / 15.0, reach = 0.45 + 0.55 * open;
 			vec2 edge = (world.xz - u_island.xy) * u_island.zw;
 			float dark = smoothstep(0.85, 1.4, length(edge)) * 0.4 + (1.0 - smoothstep(-1.1, 0.0, world.y)) * 0.45;
-			float t = COLOR.g * u_night * (1.0 - dark);
-			if (kind == METAL) {
-				vec3 h = normalize(SUN + INV_VIEW_MATRIX[2].xyz);
-				t += pow(max(dot(n, h), 0.0), 24.0) * 0.4;
-			}
+			float wrap = 0.12 + 0.6 * fb.y;
+
+			// Sky and moon.
+			float nl = dot(n, MOON), moon = clamp((nl + wrap) / (1.0 + wrap), 0.0, 1.0) * reach * u_moon;
+			float t = (float(lg & 127) / 127.0 * u_ambient + moon) * (1.0 - dark);
+			glint += MOONLIGHT * shine(ns, across, normalize(MOON + eye), gloss, fa.z) * step(0.0, nl) * reach * u_moon * 1.6;
+
+			// Baked lantern and water bounce, then whatever is casting right now.
 			float lamp = COLOR.b * (0.9 + 0.1 * sin(TIME * 9.0 + world.x * 4.0 + world.z * 3.0));
-			vec3 hue = u_lamp * lamp;
-			float gain = lamp * 0.8;
+			vec3 hue = u_lamp * lamp + u_bounce * COLOR.a;
+			float gain = lamp * 0.8 + COLOR.a * 0.5;
 			for (int i = 0; i < u_light_count; i++) {
 				vec3 d = u_light_pos[i].xyz - world;
-				float r = length(d) * u_light_pos[i].w;
+				float far = length(d), r = far * u_light_pos[i].w;
 				if (r < 1.0) {
-					float k = (1.0 - r) * (1.0 - r) * (0.35 + 0.65 * max(0.0, dot(n, d / max(length(d), 1e-4)))) * u_light_col[i].a;
+					vec3 l = d / max(far, 1e-4);
+					float nd = dot(n, l), fall = (1.0 - r) * (1.0 - r) * u_light_col[i].a * reach;
+					float k = fall * clamp((nd + wrap + 0.15) / (1.15 + wrap), 0.0, 1.0);
 					gain += k;
 					hue += u_light_col[i].rgb * k;
+					glint += u_light_col[i].rgb * (fall * step(0.0, nd) * shine(ns, across, normalize(l + eye), gloss, fa.z));
 				}
 			}
 			t += gain * 0.55;
 			hue /= max(peak(hue), 1e-4);
-			vec3 status = kind == METAL ? mix(vec3(1.0), tint.rgb, 0.3) : tint.rgb;
-			dab = ramp(row, clamp(t, 0.0, 0.999) + grain) * status * mix(vec3(1.0), hue * 1.45, clamp(gain * 0.8, 0.0, 0.7));
+
+			// The nap of moss and cloth brightens toward the silhouette; wet and polished things mirror the horizon there.
+			t += fb.x * fresnel * (0.05 + 0.5 * t);
+			vec3 sky = mix(vec3(0.045, 0.11, 0.15), vec3(0.012, 0.02, 0.05), clamp(reflect(-eye, n).y, 0.0, 1.0));
+			glint += sky * (fa.a * (0.04 + 0.96 * fresnel) * open * 3.0 / max(fa.x, 0.05));
+
+			vec3 body = ramp(row, clamp(t, 0.0, 0.999) + grain);
+			// Metal mirrors in its own color and climbs its ramp where it catches light.
+			vec3 mirror = mix(vec3(1.0), ramp(row, 0.86) * 1.6, fb.z);
+			dab = body * tint.rgb * mix(vec3(1.0), hue * 1.45, clamp(gain * 0.8, 0.0, 0.7)) + glint * fa.x * mirror * (1.0 - dark);
 		}
+		dab += rim.rgb * (rim.a * pow(1.0 - clamp(facing, 0.0, 1.0), 3.0));
 	}
 }
 
@@ -113,5 +165,5 @@ void fragment() {
 	if (d2 > EDGE) discard;
 	// A thinned particle dissolves grain by grain from its rim inward.
 	if (soft.x > 0.0 && ign(FRAGCOORD.xy) >= soft.x * clamp(2.0 - d2 * 0.66, 0.0, 1.0)) discard;
-	ALBEDO = dab * (1.0 - soft.y * d2);
+	ALBEDO = stow(dab * (1.0 - soft.y * d2), code);
 }

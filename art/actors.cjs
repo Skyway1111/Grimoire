@@ -1,20 +1,20 @@
 // Enemies: the Hollow host of the Drowned Vale. Each is keyed by one glow, lit sockets, and the Hollow Sun of their king.
-module.exports = ({ bake, material, metal, glow, upright, rotX, rotY, rotZ, mul3, silver, bronze, ghost, ember, dark }) => {
+module.exports = ({ finish, bake, material, metal, glow, upright, rotX, rotY, rotZ, mul3, silver, bronze, ghost, ember, dark }) => {
 // Under moonlight only the lower ~60% of a ramp is reached; the top stops belong to lamps and spells.
-const pall   = material(0x2b2733, 0x514956, 0x80747a, 0xb0a39b, 0xd8cdbb, 0xf4ecd8);
-const soot   = material(0x15121c, 0x29232f, 0x413845, 0x5d505b, 0x7d6c70, 0xa3928c);
-const shroud = material(0x200c18, 0x421427, 0x6c1f34, 0x983441, 0xc2564e, 0xe58a68);
+const pall   = finish('cloth', material(0x2b2733, 0x514956, 0x80747a, 0xb0a39b, 0xd8cdbb, 0xf4ecd8));
+const soot   = finish('cloth', material(0x15121c, 0x29232f, 0x413845, 0x5d505b, 0x7d6c70, 0xa3928c));
+const shroud = finish('cloth', material(0x200c18, 0x421427, 0x6c1f34, 0x983441, 0xc2564e, 0xe58a68));
 const rust   = material(0x24120c, 0x4a2414, 0x7a3c1e, 0xa85c2c, 0xd08444, 0xf0b070);
-const drown  = material(0x0a2028, 0x11343e, 0x1a4c54, 0x28686a, 0x448c82, 0x76b49e);
-const kelp   = material(0x0b1c10, 0x163620, 0x25542a, 0x3c7634, 0x5e9a46, 0x8cbc62);
-const coral  = material(0x2a0c1a, 0x55182c, 0x8a283c, 0xc04848, 0xe87a5e, 0xf8ae84);
-const veil   = material(0x1a1042, 0x2e1d6a, 0x483294, 0x684cbc, 0x906ee0, 0xbc9cf6);
-const vow    = material(0x101a3c, 0x1b2f60, 0x284682, 0x3a62a6, 0x5584c4, 0x86b0e0);
-const fur    = material(0x23203a, 0x423d5c, 0x696482, 0x9590aa, 0xbfbbd0, 0xe6e3ee);
-const relic  = material(0x15282a, 0x2e4a4a, 0x55726c, 0x86a093, 0xb6c8b0, 0xdde6cc);
+const drown  = finish('wet', material(0x0a2028, 0x11343e, 0x1a4c54, 0x28686a, 0x448c82, 0x76b49e));
+const kelp   = finish('wet', material(0x0b1c10, 0x163620, 0x25542a, 0x3c7634, 0x5e9a46, 0x8cbc62));
+const coral  = finish('wet', material(0x2a0c1a, 0x55182c, 0x8a283c, 0xc04848, 0xe87a5e, 0xf8ae84));
+const veil   = finish('cloth', material(0x1a1042, 0x2e1d6a, 0x483294, 0x684cbc, 0x906ee0, 0xbc9cf6));
+const vow    = finish('cloth', material(0x101a3c, 0x1b2f60, 0x284682, 0x3a62a6, 0x5584c4, 0x86b0e0));
+const fur    = finish('velvet', material(0x23203a, 0x423d5c, 0x696482, 0x9590aa, 0xbfbbd0, 0xe6e3ee));
+const relic  = finish('wax', material(0x15282a, 0x2e4a4a, 0x55726c, 0x86a093, 0xb6c8b0, 0xdde6cc));
 const plate  = metal(0x101218, 0x20242e, 0x363d4a, 0x535c6a, 0x7a8591, 0xa9b3b8);
 const night  = metal(0x0e0c1a, 0x1b1730, 0x2c2648, 0x423a62, 0x5f5584, 0x8a80ac);
-const regal  = metal(0x3a2408, 0x6e4810, 0xa8741c, 0xdca636, 0xf6d062, 0xfff2b4);
+const regal  = finish('gilt', metal(0x3a2408, 0x6e4810, 0xa8741c, 0xdca636, 0xf6d062, 0xfff2b4));
 const magma  = glow(0x6a0e06, 0xa81c08, 0xd8360c, 0xf85a1a, 0xff8a30);
 const cinder = glow(0x7a300a, 0xb8520e, 0xe87a18, 0xffa430);
 const tide   = glow(0x0b5a5c, 0x139a94, 0x2cd4bb, 0x7afadb, 0xd0fff2);
@@ -24,7 +24,7 @@ const soul   = glow(0x3a2074, 0x6a40c0, 0xa67cf0, 0xd8c0ff, 0xf6eeff);
 const gilt   = glow(0x9a541c, 0xd89434, 0xf8cc62, 0xfff2bc);
 const dim = (m, v) => ({ ...m, v });
 const hot = dim(ember, 0.6), red = dim(ember, 0.3);
-const lit = { amb: 0.26, sky: 0.3, sunK: 0.62 };
+const lit = { amb: 0.26, sky: 0.3 };
 
 const I3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], PHI = (1 + Math.sqrt(5)) / 2;
 const cyc = v => [v, [v[2], v[0], v[1]], [v[1], v[2], v[0]]];

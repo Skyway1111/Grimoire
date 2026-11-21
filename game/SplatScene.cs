@@ -28,6 +28,8 @@ public partial class SplatScene : Node3D
 
     /// Most rows the 3D view renders; a taller window is upscaled from this. --rows sets it.
     public static float Rows = 2160;
+    /// --debug view of the resolve pass: 1 shows the surface normals.
+    public static int Debug;
 
     // Night exposure through AgX: only light sources pass the glow threshold, so bloom is the colored aura of a white-hot core.
     static readonly Godot.Environment Night = new() {
@@ -61,7 +63,10 @@ public partial class SplatScene : Node3D
     }
     float pixelScale = 1;
 
-    readonly record struct Splat(Transform3D Transform, Color Color);
+    /// One Gaussian of a sculpture: its ramp row, kind (Solid..Glow), sky light and openness from the bake, surface normal,
+    /// and the lantern and water-bounce light the map bakes into it.
+    readonly record struct Splat(Transform3D Transform, Vector3 Normal, int Row, int Kind, float Light, float Open, float Lamp = 0, float Bounce = 0);
+    const int Solid = 0, Glow = 3;
     readonly Dictionary<int, Node3D> walls = [];
     readonly Dictionary<int, Pedestal> sockets = [];
     readonly Dictionary<int, Actor> actors = [];
@@ -87,7 +92,7 @@ public partial class SplatScene : Node3D
         public float Angle;
         public int Frame;
         public Color Tint = Colors.White;
-        public Vector3 Gait;
+        public Vector4 Gait;
     }
 
     static readonly QuadMesh PostQuad = new() { Size = new Vector2(2, 2), FlipFaces = true };
@@ -131,7 +136,6 @@ public partial class SplatScene : Node3D
         }
     }
 
-    // Catalog splat color is (ramp, light, 0, kind); the shader resolves it through this palette.
     static Color[][] ramps = [];
     public static string CatalogPath = "res://splats/catalog.splat";
 
@@ -142,21 +146,25 @@ public partial class SplatScene : Node3D
         radiance = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "radiance.gdshader"), RenderPriority = 5 };
         umbra = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "shade.gdshader"), RenderPriority = 1 };
         inkPost = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "ink_post.gdshader"), RenderPriority = -10 };
+        inkPost.SetShaderParameter("debug", Debug);
         var bytes = Godot.FileAccess.GetFileAsBytes(CatalogPath);
         if (bytes.Length == 0) throw new InvalidDataException($"Missing splat catalog {CatalogPath}");
         using var unpacked = new MemoryStream();
         using (var zip = new GZipStream(new MemoryStream(bytes), CompressionMode.Decompress)) zip.CopyTo(unpacked);
         unpacked.Position = 0;
         using var reader = new BinaryReader(unpacked);
-        if (reader.ReadUInt32() != 0x324b4e49) throw new InvalidDataException("Invalid Ink Studio splat catalog");
+        if (reader.ReadUInt32() != 0x334b4e49) throw new InvalidDataException("Splat catalog is not INK3: run node art/bake.cjs");
         SplatLight.FirstRow = reader.ReadByte();
         ramps = new Color[SplatLight.FirstRow + SplatLight.Ramps.Length][];
         var image = Image.CreateEmpty(8, ramps.Length, false, Image.Format.Rgba8);
+        // Two texels per row: (specular, gloss, anisotropy, fresnel), (sheen, translucency, metal, facet).
+        var finishes = Image.CreateEmpty(2, ramps.Length, false, Image.Format.Rgba8);
         for (int r = 0; r < ramps.Length; r++)
         {
             var fx = r < SplatLight.FirstRow ? null : SplatLight.Ramps[r - SplatLight.FirstRow];
             int length = fx?.Length ?? reader.ReadByte();
-            if (fx == null) reader.ReadByte();
+            if (fx == null)
+                for (int k = 0; k < 2; k++) finishes.SetPixel(k, r, Color.Color8(reader.ReadByte(), reader.ReadByte(), reader.ReadByte(), reader.ReadByte()));
             ramps[r] = new Color[length];
             for (int k = 0; k < length; k++)
             {
@@ -166,6 +174,7 @@ public partial class SplatScene : Node3D
             }
         }
         gaussian.SetShaderParameter("palette", ImageTexture.CreateFromImage(image));
+        gaussian.SetShaderParameter("finishes", ImageTexture.CreateFromImage(finishes));
         while (unpacked.Position < unpacked.Length)
         {
             string key = System.Text.Encoding.ASCII.GetString(reader.ReadBytes(reader.ReadByte()));
@@ -176,17 +185,18 @@ public partial class SplatScene : Node3D
                 var x = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
                 var y = new Vector3(0, reader.ReadSingle(), reader.ReadSingle());
                 var z = new Vector3(0, 0, reader.ReadSingle());
-                var tag = reader.ReadBytes(4);
-                splats[i] = new(new Transform3D(new Basis(x, y, z), p), new Color(tag[0], tag[1] / 255f, 0, tag[2]));
+                var tag = reader.ReadBytes(8);
+                splats[i] = new(new Transform3D(new Basis(x, y, z), p), new Vector3((sbyte)tag[4], (sbyte)tag[5], (sbyte)tag[6]).Normalized(),
+                    tag[0], tag[2], tag[1] / 255f, tag[3] / 255f);
             }
             Catalog.Add(key, splats);
         }
     }
 
-    static Color Resolve(Color splat)
+    static Color Resolve(Splat splat)
     {
-        var ramp = ramps[(int)splat.R];
-        return ramp[Math.Clamp((int)(splat.G * ramp.Length), 0, ramp.Length - 1)];
+        var ramp = ramps[splat.Row];
+        return ramp[Math.Clamp((int)(splat.Light * ramp.Length), 0, ramp.Length - 1)];
     }
 
     void Portal(Node3D parent, Vector3 p, float diameter, float yaw, Ramp ramp, float spinSpeed)
@@ -235,33 +245,38 @@ public partial class SplatScene : Node3D
         }
     }
 
+    // Instance layout the shaders read. COLOR: row + 256 kind, sky light (7 bits) + 128 openness (4 bits), lantern, bounce.
+    // CUSTOM: octahedral normal, then a creature's two gait weights. (The GPU keeps both as half floats.)
     static MultiMesh Pack(IReadOnlyList<Splat> splats, bool creature = false, bool flying = false)
     {
-        int stride = creature ? 20 : 16;
-        var data = new float[splats.Count * stride];
+        var data = new float[splats.Count * 20];
         var low = splats[0].Transform.Origin;
         var high = low;
-        for (int i = 0, j = 0; i < splats.Count; i++)
+        for (int i = 0, j = 0; i < splats.Count; i++, j += 20)
         {
-            var (t, c) = splats[i];
-            WriteInstance(data, j, t.Basis, t.Origin, c);
+            var s = splats[i];
+            var t = s.Transform;
+            WriteInstance(data, j, t.Basis, t.Origin, new Color(s.Row + 256 * s.Kind,
+                (int)(Mathf.Clamp(s.Light, 0, 1) * 127.99f) + 128 * (int)(Mathf.Clamp(s.Open, 0, 1) * 15.99f), s.Lamp, s.Bounce));
+            var n = s.Normal / (Mathf.Abs(s.Normal.X) + Mathf.Abs(s.Normal.Y) + Mathf.Abs(s.Normal.Z));
+            if (n.Y < 0) n = new Vector3((1 - Mathf.Abs(n.Z)) * (n.X >= 0 ? 1 : -1), 0, (1 - Mathf.Abs(n.X)) * (n.Z >= 0 ? 1 : -1));
+            data[j + 16] = n.X; data[j + 17] = n.Z;
             if (creature)
             {
                 var p = t.Origin;
                 float side = Mathf.Sign(p.X);
                 float leg = Mathf.Clamp((0.56f - p.Y) / 0.46f, 0, 1) * (1 - Mathf.SmoothStep(0.26f, 0.34f, Mathf.Abs(p.X)));
                 float arm = Mathf.SmoothStep(0.20f, 0.32f, Mathf.Abs(p.X)) * Mathf.Clamp((0.87f - p.Y) / 0.41f, 0, 1);
-                data[j + 16] = flying ? 0 : side * (0.20f * leg - 0.16f * arm);
-                data[j + 17] = flying ? 0 : side * leg * 0.13f;
-                data[j + 18] = flying ? Mathf.SmoothStep(0.15f, 0.47f, Mathf.Abs(p.X)) * 0.22f : 0;
+                // Walkers: stride, lift. Fliers: wingbeat alone.
+                data[j + 18] = flying ? 0 : side * (0.20f * leg - 0.16f * arm);
+                data[j + 19] = flying ? Mathf.SmoothStep(0.15f, 0.47f, Mathf.Abs(p.X)) * 0.22f : side * leg * 0.13f;
             }
-            j += stride;
             var radius = new Vector3(t.Basis.Row0.Length(), t.Basis.Row1.Length(), t.Basis.Row2.Length()) * 2;
             low = low.Min(t.Origin - radius);
             high = high.Max(t.Origin + radius);
         }
         return new MultiMesh {
-            Mesh = SplatMesh, TransformFormat = MultiMesh.TransformFormatEnum.Transform3D, UseColors = true, UseCustomData = creature,
+            Mesh = SplatMesh, TransformFormat = MultiMesh.TransformFormatEnum.Transform3D, UseColors = true, UseCustomData = true,
             CustomAabb = new Aabb(low, high - low).Grow(creature ? 0.28f : 0.08f), InstanceCount = splats.Count, Buffer = data
         };
     }
@@ -284,10 +299,23 @@ public partial class SplatScene : Node3D
         return Draw(mesh);
     }
 
+    // A splat is its covariance, so a stamped one is stored as that covariance's lower-triangular factor: the shader
+    // recovers a model's rotation (to turn its normals) from the triangular form, and finds none here.
     static void Stamp(List<Splat> target, string key, Transform3D matrix, float shade)
     {
+        var turn = matrix.Basis.Inverse().Transposed();
         foreach (var s in Catalog[key])
-            target.Add(new Splat(matrix * s.Transform, s.Color with { G = Mathf.Min(0.999f, s.Color.G * shade) }));
+        {
+            var m = matrix.Basis * s.Transform.Basis;
+            Vector3 r0 = m.Row0, r1 = m.Row1, r2 = m.Row2;
+            float xx = Mathf.Sqrt(r0.Dot(r0)), yx = r1.Dot(r0) / xx, zx = r2.Dot(r0) / xx;
+            float yy = Mathf.Sqrt(Mathf.Max(1e-12f, r1.Dot(r1) - yx * yx)), zy = (r2.Dot(r1) - zx * yx) / yy;
+            float zz = Mathf.Sqrt(Mathf.Max(1e-12f, r2.Dot(r2) - zx * zx - zy * zy));
+            target.Add(s with {
+                Transform = new Transform3D(new Basis(new Vector3(xx, yx, zx), new Vector3(0, yy, zy), new Vector3(0, 0, zz)), matrix * s.Transform.Origin),
+                Normal = (turn * s.Normal).Normalized(), Light = Mathf.Min(0.999f, s.Light * shade)
+            });
+        }
     }
 
     static void Stamp(List<Splat> target, string key, Vector3 at, Vector3 scale, float yaw = 0, float shade = 1f) =>
@@ -296,7 +324,7 @@ public partial class SplatScene : Node3D
     static void Stamp(List<Splat> target, string key, Vector3 at, float scale = 1, float yaw = 0, float shade = 1f) =>
         Stamp(target, key, at, Vector3.One * scale, yaw, shade);
 
-    // Lantern light baked into each splat's lamp channel (COLOR.b); the shader adds it as warm, flickering light.
+    // Lantern light baked into each splat; the shader adds it as warm, flickering light.
     static void Lamps(IEnumerable<List<Splat>> chunks, List<Vector3> lamps)
     {
         const float reach = 2.6f;
@@ -304,14 +332,15 @@ public partial class SplatScene : Node3D
             for (int i = 0; i < chunk.Count; i++)
             {
                 var s = chunk[i];
-                if (s.Color.A == 3) continue;
+                if (s.Kind == Glow) continue;
                 float gain = 0;
                 foreach (var lamp in lamps)
                 {
-                    float d = s.Transform.Origin.DistanceTo(lamp) / reach;
-                    if (d < 1) gain += (1 - d) * (1 - d);
+                    var to = lamp - s.Transform.Origin;
+                    float d = to.Length() / reach;
+                    if (d < 1) gain += (1 - d) * (1 - d) * (0.3f + 0.7f * Mathf.Max(0, s.Normal.Dot(to) / (d * reach + 1e-4f))) * (0.5f + 0.5f * s.Open);
                 }
-                if (gain > 0) chunk[i] = s with { Color = s.Color with { B = gain } };
+                if (gain > 0) chunk[i] = s with { Lamp = gain };
             }
     }
 
@@ -341,12 +370,12 @@ public partial class SplatScene : Node3D
                 var s = chunk[i];
                 var p = s.Transform.Origin;
                 int sc = SunCell(p);
-                float occlusion = s.Color.A == 3 || p.Y > 0.35f ? 0 : Mathf.SmoothStep(0.12f, 0.50f, sun[sc] - p.Y);
-                chunk[i] = s = s with { Color = s.Color with { G = s.Color.G * (1 - 0.5f * occlusion) } };
+                float occlusion = s.Kind == Glow || p.Y > 0.35f ? 0 : Mathf.SmoothStep(0.12f, 0.50f, sun[sc] - p.Y);
+                chunk[i] = s = s with { Light = s.Light * (1 - 0.5f * occlusion) };
                 int cell = Cell(p.X, p.Z);
                 if (top[cell] >= p.Y) continue;
                 top[cell] = p.Y;
-                var rgb = Resolve(s.Color);
+                var rgb = Resolve(s);
                 int j = cell * 4;
                 pixels[j] = (byte)rgb.R8; pixels[j + 1] = (byte)rgb.G8; pixels[j + 2] = (byte)rgb.B8;
                 pixels[j + 3] = (byte)Math.Clamp((int)((p.Y + 0.6f) * 42), 1, 255);
@@ -971,7 +1000,7 @@ public partial class SplatScene : Node3D
                 actor.Model.Position = new Vector3(0, Lift(e, clock) + Mathf.Abs(Mathf.Sin(stride)) * 0.049f, 0);
                 actor.Model.Rotation = new Vector3(0, actor.Angle, 0.10f * Mathf.Sin(stride));
                 float swing = Mathf.Sin(stride) * size;
-                var gait = new Vector3(Mathf.Sin(actor.Angle) * swing, swing, Mathf.Cos(actor.Angle) * swing);
+                var gait = new Vector4(Mathf.Sin(actor.Angle) * swing, swing, Mathf.Cos(actor.Angle) * swing, e.Flying ? 1 : 0);
                 if (actor.Gait != gait) { actor.Model.SetInstanceShaderParameter("gait", gait); actor.Gait = gait; }
                 actor.Model.Scale = Vector3.One * size;
                 shade.Ellipsoid(p + new Vector3(0.05f, 0.07f, 0.06f), new Vector3(0.16f, 0.004f, 0.14f) * size, new Color(0.16f, 0.17f, 0.30f, 0.9f));

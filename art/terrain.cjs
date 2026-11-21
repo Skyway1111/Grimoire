@@ -1,16 +1,16 @@
 // Ground tiles.
-module.exports = ({ material, glow, bake, block, TAU, upright, slate, darkStone, road, soil, moss, pine, canopy, vesperLeaf, bark, darkIron, silver, bronze, obsidian, gold, ghost, moon, ember, bone, blue, enamel, dark }) => {
+module.exports = ({ finish, material, glow, bake, block, TAU, upright, slate, darkStone, road, soil, moss, pine, canopy, vesperLeaf, bark, darkIron, silver, bronze, obsidian, gold, ghost, moon, ember, bone, blue, enamel, dark }) => {
 // Causeway flagstones, grassy banks, cliff skirts sinking into the marsh.
-const flag  = material(0x11151f, 0x1c2230, 0x283041, 0x363f53, 0x475268, 0x5c677d);
-const flagB = material(0x14131c, 0x201f2b, 0x2c2b39, 0x3a3848, 0x4b495b, 0x605d70);
-const turf  = { ...material(0x050d12, 0x08171b, 0x0d2524, 0x15362e, 0x204a37, 0x305f41, 0x46784c), blade: { h: 0.075, w: 0.034 } };
-const cliff = material(0x04070d, 0x090f18, 0x101a25, 0x1a2633, 0x263443);
-const petal = material(0x2a0f26, 0x4f1d3e, 0x7a3256, 0xa8516c, 0xd27e86);
+const flag  = finish('wet', material(0x11151f, 0x1c2230, 0x283041, 0x363f53, 0x475268, 0x5c677d));
+const flagB = finish('wet', material(0x14131c, 0x201f2b, 0x2c2b39, 0x3a3848, 0x4b495b, 0x605d70));
+const turf  = { ...finish('velvet', material(0x050d12, 0x08171b, 0x0d2524, 0x15362e, 0x204a37, 0x305f41, 0x46784c)), blade: { h: 0.075, w: 0.034 } };
+const cliff = finish('wet', material(0x04070d, 0x090f18, 0x101a25, 0x1a2633, 0x263443));
+const petal = finish('cloth', material(0x2a0f26, 0x4f1d3e, 0x7a3256, 0xa8516c, 0xd27e86));
 const amber = material(0x2b1408, 0x55270d, 0x8a4314, 0xc06a22, 0xe8a04a);
 
 const tuft  = { ...turf, blade: { h: 0.11, w: 0.014 } };
 const sprig = { ...turf, blade: { h: 0.045, w: 0.012 } };
-const lichen = material(0x0c1a1e, 0x16302e, 0x24493c, 0x3b6648, 0x5d8757, 0x8aa86c);
+const lichen = finish('velvet', material(0x0c1a1e, 0x16302e, 0x24493c, 0x3b6648, 0x5d8757, 0x8aa86c));
 const inlay = glow(0x3a2a14, 0x6e5220, 0xa8842e, 0xd8b84c);
 const toned = (m, d) => ({ ...m, mod: (x, y, z) => d + 0.05 * Math.sin(31 * x + 17 * z) });
 

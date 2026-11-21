@@ -1,18 +1,18 @@
 // Landmarks of the Drowned Vale: the sentinel statue, gothic ruins, the portal gate and its astrolabe, the banner standard,
 // the player wall, and wayside set pieces (shrine, sarcophagus, obelisk, fallen colossus head).
-module.exports = ({ bake, material, metal, glow, TAU, upright, rotY, rotZ, mul3, moss, darkIron, silver, bronze, ghost, ember, crimson, dark }) => {
+module.exports = ({ finish, bake, material, metal, glow, TAU, upright, rotY, rotZ, mul3, moss, darkIron, silver, bronze, ghost, ember, crimson, dark }) => {
 // Night shows about the lower two thirds of a ramp; the top stops are for lamp and spell light.
 const ash    = material(0x0d1422, 0x1e2b3d, 0x354858, 0x516a72, 0x738c8c, 0x97ada3, 0xbdcbb6, 0xe3e6c8);
 const tuff   = material(0x13121f, 0x282439, 0x423d55, 0x625c74, 0x857f8f, 0xa8a2a8, 0xcbc4bd, 0xe9e2cc);
-const marble = material(0x101827, 0x22303f, 0x3b4f5e, 0x5b727c, 0x80989a, 0xa6b9b1, 0xc9d6c4, 0xeaeeda);
-const patina = metal(0x070c12, 0x0e1820, 0x172630, 0x22363e, 0x30494d, 0x46625f, 0x678680);
-const gilt   = metal(0x180f08, 0x2f1d0d, 0x533317, 0x7e5322, 0xac7b33, 0xd7ab4f, 0xf5d987, 0xfff4c5);
+const marble = finish('marble', material(0x101827, 0x22303f, 0x3b4f5e, 0x5b727c, 0x80989a, 0xa6b9b1, 0xc9d6c4, 0xeaeeda));
+const patina = finish('steel', metal(0x070c12, 0x0e1820, 0x172630, 0x22363e, 0x30494d, 0x46625f, 0x678680));
+const gilt   = finish('gilt', metal(0x180f08, 0x2f1d0d, 0x533317, 0x7e5322, 0xac7b33, 0xd7ab4f, 0xf5d987, 0xfff4c5));
 const halo   = glow(0x4a200c, 0x8a4614, 0xc47a24, 0xe8a83c, 0xfcd472);
 const rune   = glow(0x3c4c5e, 0x7890a4, 0xb9d0d8, 0xf0fbf6);
-const wax    = material(0x2a2224, 0x55443e, 0x8c7663, 0xc4ad8e, 0xeee0c0);
-const bloom  = material(0x2b1027, 0x501e3f, 0x7b3357, 0xa9526d, 0xd37f87, 0xf2b9a8);
+const wax    = finish('wax', material(0x2a2224, 0x55443e, 0x8c7663, 0xc4ad8e, 0xeee0c0));
+const bloom  = finish('cloth', material(0x2b1027, 0x501e3f, 0x7b3357, 0xa9526d, 0xd37f87, 0xf2b9a8));
 const frond  = { ...moss, leaf: { l: 0.034, w: 0.016, j: 1.6 } };
-const LIT = { amb: 0.3, sky: 0.34, sunK: 0.7, aoK: 1.8 };
+const LIT = { amb: 0.3, sky: 0.34, aoK: 1.8 };
 
 const rnd = seed => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -349,7 +349,7 @@ bake('gate', 0.054, s => {
   vine(s, [[0.66, 1.78, -0.17], [0.86, 1.5, -0.2], [0.97, 1.1, -0.2]], R);
   flowers(s, [-0.62, 1.89, 0], 3, R, 0.1);
   shrooms(s, [0.96, 0.08, 0.44], 3, R, 0.05, { ...rune, v: 0.5 });
-}, { ...LIT, amb: 0.17, sky: 0.24, sunK: 0.52 });
+}, { ...LIT, amb: 0.17, sky: 0.24 });
 
 // Astrolabe: graduated iron limb with gilt edges and rune hours, four gilt spear points and four iron thorns, an inner
 // orbit carrying the moon. Lies in XY facing +Z; the game spins it about Z.
@@ -600,7 +600,7 @@ function sentinel(s, d, full) {
   if (full) { shrooms(s, [-1.5, 0.06, 0.9], 4, R, 0.1); flowers(s, [1.3, 0.24, 0.3], 4, R, 0.12); }
   s.lights = lights;
 }
-const drama = { amb: 0.2, sky: 0.3, sunK: 0.86, aoK: 2.1, smooth: 2.6 };
+const drama = { amb: 0.2, sky: 0.3, aoK: 2.1, smooth: 2.6 };
 bake('drake', 0.066, s => sentinel(s, 0.062, false), drama);
 bake('reliquary', 0.04, s => sentinel(s, 0.04, true), drama);
 

@@ -27,6 +27,11 @@ public partial class Main : Node
             SplatScene.CatalogPath = args[c + 1];
             args = args[..c].Concat(args[(c + 2)..]).ToArray();
         }
+        if (System.Array.IndexOf(args, "--debug") is int d and >= 0 && d + 1 < args.Length)
+        {
+            SplatScene.Debug = int.Parse(args[d + 1]);
+            args = args[..d].Concat(args[(d + 2)..]).ToArray();
+        }
         if (System.Array.IndexOf(args, "--rows") is int r and >= 0 && r + 1 < args.Length)
         {
             SplatScene.Rows = float.Parse(args[r + 1], System.Globalization.CultureInfo.InvariantCulture);

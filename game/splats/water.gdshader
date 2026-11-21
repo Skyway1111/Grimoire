@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled, fog_disabled;
+#include "res://splats/project.gdshaderinc"
 
 uniform vec4 deep : source_color = vec4(0.014, 0.025, 0.058, 1.0);
 uniform vec4 shoal : source_color = vec4(0.036, 0.145, 0.185, 1.0);
@@ -99,5 +100,5 @@ void fragment() {
 	}
 
 	float void_ = smoothstep(1.0, 1.7, length((p - island.xy) * island.zw));
-	ALBEDO = (mix(color, sheen.rgb, crest * 0.48) + shimmer) * (1.0 - void_);
+	ALBEDO = stow((mix(color, sheen.rgb, crest * 0.48) + shimmer) * (1.0 - void_), SOFT);
 }
