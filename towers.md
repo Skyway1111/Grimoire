@@ -184,12 +184,3 @@ Infinite loops, recursive triggers, and permanent CC stalls are prevented **stru
 | 3 | **Heliostat Mirror** | Act 2 · `U` | Optical beam splitter & relay | Weak alone; catches any incoming `Astral` beam, keeps its `Illuminated` ramp, **splits it in two**, and redirects it around corners (closed loops form *Resonant Cavities*). | **Tri-Prism:** Splits incoming beams into three branches without resetting `Illuminated`. | Articulated octagonal silver-gilt mirror on celestial gimbals. |
 | 4 | **Eclipse Monolith** | Act 3 · `R` | Player-aimed fixed railgun | Charges from nearby spell light, then fires a **map-wide piercing starlight lance down a manually rotated fixed angle** (pairs with `Stone Wall` corridors). | **Totality:** Passing through `Ice` or `Iron Spikes` along its axis fires lateral `Refract` flashes. | Split dark-marble obelisk framing a blazing vertical gold slit. |
 | 5 | **Chromatic Prism** | Act 3 · `R` | Essence-borrowing spectrum fan *(Payoff)* | Splits into a 3-ray fan on hitting `Ice`, `Ironclad`, `Ember`, or `Steam`—and **inherits that state's element** (`Ice` → Chill, `Ember` → Burn, `Steam` → Soak) down all 3 rays. | **Full Spectrum:** Refracted rays carry both the borrowed terrain essence and full `Illuminated` ramp. | Floating faceted crystal pyramid suspended inside gilt caliper arcs. |
-
----
-
-## 5. Known Sim Cleanup Before Expanding
-
-Before implementing these 50 spells in `sim/`:
-- **Split `School` from `Spell`:** Right now `SchoolDef` in [Content.cs](sim/Content.cs) couples 1 school to 1 `Delivery`. Refactor to `SpellDef(Id, School, Delivery, ...)` while keeping `Essence` and `Reactions` keyed on `School`.
-- **Fix `Dilated + Frozen` lock in [World.cs](sim/World.cs):** Change `Dilated` from pausing status decay (`live == false`) to decrementing timers on alternating ticks (`(Tick & 1) == 0`).
-- **Add `Provenance` (`Direct` / `Derived`)** to cast/reaction/damage events and **Brittle hit counter** to `Frozen` enemies so all 5 anti-loop laws hold from day one.

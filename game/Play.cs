@@ -248,6 +248,7 @@ public partial class Play : Control
 
     Tile wallBtn = null!, conduitBtn = null!;
     Frame fanPanel = null!;
+    Control fanHeader = null!;
     readonly List<Tile> fanCards = [];
     School? fan;
 
@@ -264,8 +265,11 @@ public partial class Play : Control
         conduitBtn = new Tile { Paint = t => ToolCard(t, Tool.Conduit), Click = () => SetTool(Tool.Conduit) };
         bottom.AddChild(wallBtn); bottom.AddChild(conduitBtn);
         fanPanel = new Frame { Visible = false, MouseFilter = MouseFilterEnum.Stop };
-        fanPanel.Draw += DrawFanHeader;
         AddChild(fanPanel);
+        // The title and pointer sit on a layer of their own, above the frame's fill.
+        fanHeader = new Control { MouseFilter = MouseFilterEnum.Ignore };
+        fanHeader.Draw += DrawFanHeader;
+        fanPanel.AddChild(fanHeader);
     }
 
     // Ten schools are too many to scan as one row: the two rings and the apparatus read as three groups.
@@ -318,21 +322,21 @@ public partial class Play : Control
         float w = 5 * FanW + 4 * 10 + 36, h = FanH + 76;
         float x = Mathf.Clamp(card.Position.X + card.Size.X / 2 - w / 2, Pad, Size.X - w - Pad);
         fanPanel.Position = new Vector2(x, Size.Y - BottomH - h + 6);
-        fanPanel.Size = new Vector2(w, h);
+        fanPanel.Size = fanHeader.Size = new Vector2(w, h);
         for (int i = 0; i < fanCards.Count; i++) { fanCards[i].Position = new Vector2(18 + i * (FanW + 10), 44); fanCards[i].Size = new Vector2(FanW, FanH); }
-        fanPanel.QueueRedraw();
+        fanHeader.QueueRedraw();
     }
 
     void DrawFanHeader()
     {
         if (fan is not { } s) return;
-        var c = fanPanel;
+        var c = fanHeader;
         string title = $"{s.Def().Name.ToUpperInvariant()} · {s.Def().Art.ToUpperInvariant()}";
         c.DrawString(Ui.Display, new Vector2(0, 32), title, HorizontalAlignment.Center, c.Size.X, 19, Ui.Text);
         c.DrawString(Ui.Caps, new Vector2(0, c.Size.Y - 10), "CHOOSE A SPELL  ·  PRESS THE KEY AGAIN TO STEP THROUGH THEM", HorizontalAlignment.Center, c.Size.X, 11, Ui.TextDim);
         // A pointer from the fan down to its school's card.
         var card = cards[(int)s];
-        float px = card.Position.X + card.Size.X / 2 - c.Position.X;
+        float px = card.Position.X + card.Size.X / 2 - fanPanel.Position.X;
         c.DrawColoredPolygon([new(px - 12, c.Size.Y - 1), new(px + 12, c.Size.Y - 1), new(px, c.Size.Y + 12)], Ui.Gold);
     }
 

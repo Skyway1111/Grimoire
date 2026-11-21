@@ -67,7 +67,7 @@ Every Base Spell has two halves: a **Delivery Verb** (geometry/pattern) and an *
 |---|---|---|
 | **Pure Single (`A + Empty`)** | 1 Spell Card | **100% Purity.** Fast cast speed, full base potency & state application. Lean and cheap. |
 | **Hybrid Infusion (`A + B`)** | 2 Spell Cards | **Split Purity** (e.g., ~75% potency each, slightly slower cooldown). Uses **A's Delivery Verb** to apply **A's Essence**, then **B's Essence**. **Order matters (`A + B ≠ B + A`):** e.g., `Tide + Storm` wets *then* immediately zaps the puddle; `Storm + Tide` zaps first, then leaves the target wet for the next shot/pedestal. |
-| **Pure Resonance (`A + A`)** | 2 Matching Cards | **Over-Resonance.** Doubling down on the same school preserves/boosts purity and unlocks that school's **Mastery Verb** (a qualitative behavior upgrade, not just flat damage). |
+| **Mastery (`A + A`)** | 2 Matching Cards | Doubling down on the same spell keeps full purity and unlocks that spell's **Mastery** (a qualitative behavior upgrade, not just flat damage). Two different spells of one school are **Resonance**; see [towers.md](towers.md). |
 
 *Design tension:* Do you spend 2 Pedestal pads for two Pure high-potency casts, compress `A + B` onto 1 pad to save footprint and self-trigger, or double down `A + A` for a school's Mastery effect?
 
@@ -204,5 +204,6 @@ Act 1 fields Hollows (swarmers), Juggernauts, Wisps (flyers), Wardens (spell-war
 - [x] **Numerical Prototype / First 3 Levels:** Act 1 schools, stats, and reactions in `sim/`; levels 1-1 to 1-3. Tune with `sim sweep`.
 - [x] **Playable Prototype:** Godot front end in `game/` (socketing, apparatus, retry, speed, hover inspection, Grimoire).
 - [x] **Act 1 vertical slice:** all ten schools, supports (Rapid, Overcharge, Amplify, Lingering, Split, Trigger), fifteen reactions, six enemy archetypes, lives, pixel-art world, HUD, Grimoire, Opus Magnum report, procedural audio.
+- [x] **Fifty spells** ([towers.md](towers.md)): five per school with Mastery, Resonance and hybrids, the five anti-loop laws, a spell fan on the HUD and a crest for each.
 - [ ] **Act 1 polish:** difficulty curve from sweep histograms, Copper Conduit charge storage, Wildfire gap-leaping, Wall-Slam, Prism Pillars.
 - [ ] **Act 2:** Iron, Entropy, Force; Shatter, Detonate, Wall-Slam, Red-Hot Iron; Juggernaut counters beyond freezing.
