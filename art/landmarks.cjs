@@ -1,18 +1,22 @@
 // Landmarks of the Drowned Vale: the sentinel statue, gothic ruins, the portal gate and its astrolabe, the banner standard,
 // the player wall, and wayside set pieces (shrine, sarcophagus, obelisk, fallen colossus head).
-module.exports = ({ finish, bake, material, metal, glow, TAU, upright, rotY, rotZ, mul3, moss, darkIron, silver, bronze, ghost, ember, crimson, dark }) => {
+module.exports = ({ finish, bake: bakeKit, material, metal, glow, TAU, upright, rotY, rotZ, mul3, moss, darkIron, silver, bronze, ghost, ember, crimson, dark }) => {
 // Night shows about the lower two thirds of a ramp; the top stops are for lamp and spell light.
 const ash    = material(0x0a0a1c, 0x13172e, 0x1e2a45, 0x2e425c, 0x486074, 0x6c8790, 0x9fb6ae, 0xdae5cc);
-const tuff   = material(0x0d0b1c, 0x18152e, 0x272444, 0x3a375c, 0x545274, 0x777590, 0xa4a2b0, 0xd8d6d0);
+const tuff   = material(0x0b0b1c, 0x151830, 0x222846, 0x343c5c, 0x4c5672, 0x6c768c, 0x9aa2ae, 0xd2d8d4);
 const marble = finish('marble', material(0x0b0d20, 0x151f36, 0x24354e, 0x3a516a, 0x587286, 0x7f99a4, 0xadc2c0, 0xe2ead8));
 const patina = finish('steel', metal(0x070c12, 0x0e1820, 0x172630, 0x22363e, 0x30494d, 0x46625f, 0x678680));
 const gilt   = finish('gilt', metal(0x180f08, 0x2f1d0d, 0x533317, 0x7e5322, 0xac7b33, 0xd7ab4f, 0xf5d987, 0xfff4c5));
 const halo   = glow(0x4a200c, 0x8a4614, 0xc47a24, 0xe8a83c, 0xfcd472);
 const rune   = glow(0x3c4c5e, 0x7890a4, 0xb9d0d8, 0xf0fbf6);
 const wax    = finish('wax', material(0x2a2224, 0x55443e, 0x8c7663, 0xc4ad8e, 0xeee0c0));
+// Lichen and moss grown into stone: darker and cooler than living moss, so a ruin's tops read as weathered, not as lawn.
+const lichen = finish('velvet', material(0x080c18, 0x0f1724, 0x18242e, 0x24343a, 0x344642, 0x485c54));
 const bloom  = finish('cloth', material(0x1c0b20, 0x381432, 0x5a2248, 0x823860, 0xac5c7c, 0xd896a4));
-const frond  = { ...moss, leaf: { l: 0.034, w: 0.016, j: 1.6 } };
 const LIT = { amb: 0.3, sky: 0.34, aoK: 1.8 };
+// Each bake hands its splat builder to the leaf helper below.
+let B;
+const bake = (name, res, build, opts) => bakeKit(name, res, (s, b) => { B = b; build(s); }, opts);
 
 const rnd = seed => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -32,7 +36,7 @@ const curve = pts => x => {
 };
 
 // Stone: moss takes the upward faces, chisel wear lightens edges, each block gets its own tone.
-const mossy = (m, k = 0.8) => ({ ...m, by: [{ a: 'up', from: 0.5, to: 1 + k, ramp: moss.r, edge: 1.5 }], wear: { t: 0.2 } });
+const mossy = (m, k = 0.8) => ({ ...m, by: [{ a: 'up', from: 0.7, to: 0.7 + 0.75 * k, ramp: lichen.r, edge: 0.9, t: -0.1 }], wear: { t: 0.2 } });
 const ashlar = mossy(ash), course = mossy(tuff), bare = { ...ash, wear: { t: 0.2 } }, scar = { ...tuff, b: -0.12 };
 // Painted coursing for big faces: mortar joints and a tone per block, courses ch tall, blocks bl long.
 const coursed = (m, ch = 0.17, bl = 0.36) => ({ ...m, mod: (x, y, z, ny) => {
@@ -89,15 +93,38 @@ const runeRow = (s, a, b, n, h, R, mat, v) => {
 };
 
 // Growth: moss cushions, hanging vines, flowers, mushrooms; candles and rubble.
+// One flat leaf: centre p, facing n, long axis e, half-length l, half-width w; tone 0..1 picks the ramp stop.
+const STILL = { k: 11, ph: 0, sp: 1.3, rg: 0.012 };
+function leaf(s, m, tone, p, n, e, l, w) {
+  n = unit(n);
+  const d = e[0] * n[0] + e[1] * n[1] + e[2] * n[2];
+  e = [e[0] - n[0] * d, e[1] - n[1] * d, e[2] - n[2] * d];
+  if (Math.hypot(...e) < 1e-4) e = cross(n, Math.abs(n[1]) < 0.9 ? Y : X);
+  const k = clamp(Math.floor(tone * m.r.length), 0, m.r.length - 1);
+  s.tap(m.r, tone * 0.6, ...n);
+  B.dab(p[0], p[1], p[2], n, unit(e), l, w, Math.min(l, w) * 0.4, B.P[m.r[k]], 3, STILL);
+}
+// Moss cushion: a low dark mat whose leaves catch the light on top and hang ragged over its rim.
 const cushion = (s, c, r) => {
-  s.ball(c, r, moss, { bump: [0.02, 16], res: s.res * 0.8 });
-  s.ball([c[0], c[1] + r[1] * 0.3, c[2]], [r[0] * 0.9, r[1] * 0.8, r[2] * 0.9], frond, { res: s.res * 0.75 });
+  const R = rnd(Math.round(c[0] * 977 + c[1] * 613 + c[2] * 311) & 0xffff | 1);
+  s.ball(c, [r[0] * 0.92, r[1] * 0.8, r[2] * 0.92], { ...moss, b: -0.1 }, { bump: [0.012, 16], res: Math.max(s.res, 0.03) });
+  for (let i = 0, n = Math.round(r[0] * r[2] * 1900) + 6; i < n; i++) {
+    const a = R() * TAU, u = Math.sqrt(R()), rim = u > 0.8, h = Math.sqrt(Math.max(0, 1 - u * u));
+    const p = [c[0] + Math.cos(a) * u * r[0], c[1] + r[1] * (0.75 * h + 0.15) - (rim ? r[1] * 0.5 * R() : 0), c[2] + Math.sin(a) * u * r[2]];
+    const out = [Math.cos(a) * u, 1 - u * 0.5, Math.sin(a) * u];
+    leaf(s, moss, (rim ? 0.3 : 0.42) + 0.22 * h + (R() - 0.5) * 0.12, p, out, [Math.cos(a) + R() - 0.5, rim ? -0.6 : -0.1, Math.sin(a) + R() - 0.5], 0.022 + R() * 0.01, 0.015);
+  }
 };
+// Ivy: a thin dark stem with leaves stepping side to side, facing out from the model's axis, tips hanging free.
 const vine = (s, pts, R, r = 0.013) => {
-  s.tube(pts, r, r * 0.6, { ...moss, b: -0.05 }, { res: s.res * 0.5 });
-  for (let i = 0; i < pts.length - 1; i++) for (let q = R() * 0.05; q < 1; q += 0.055 / Math.hypot(...pts[i].map((v, k) => pts[i + 1][k] - v))) {
-    const c = pts[i].map((v, k) => lerp(v, pts[i + 1][k], q) + (R() - 0.5) * 0.05);
-    s.ball(c, [0.022 + R() * 0.012, 0.03, 0.022 + R() * 0.012], { ...moss, b: 0.05 + R() * 0.25 }, { res: s.res * 0.6 });
+  s.tube(pts, r * 0.5, r * 0.35, { ...moss, b: -0.12 });
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1], len = Math.hypot(...a.map((v, k) => b[k] - v)), dir = a.map((v, k) => (b[k] - v) / len);
+    for (let q = R() * 0.03; q < len; q += 0.024 + R() * 0.012) {
+      const p = a.map((v, k) => v + dir[k] * q), face = unit([p[0] + 1e-3, 0.4, p[2]]), side = unit(cross(dir, face)), sg = R() < 0.5 ? -1 : 1;
+      const at = p.map((v, k) => v + side[k] * sg * (0.012 + R() * 0.014) + face[k] * 0.006);
+      leaf(s, moss, 0.3 + 0.32 * R() + 0.1 * (i === 0), at, [face[0] + side[0] * sg * 0.4, face[1] + 0.3, face[2] + side[2] * sg * 0.4], [side[0] * sg, -0.7, side[2] * sg], 0.02 + R() * 0.01, 0.014 + R() * 0.006);
+    }
   }
 };
 const flowers = (s, c, n, R, spread = 0.12, mat = bloom) => {
@@ -281,20 +308,25 @@ bake('abbey', 0.051, s => {
   s.ball([0.62, sy + 1.9, z + 0.1], 0.2, scar, { neg: true, bump: [0.03, 12] });
   s.lathe([0, peak, z], 0.34, t => 0.075 * (1 - t) + 0.012, bare, { res: s.res * 0.7 });
   for (const k of [-1, 1]) sunburst(s, [0, peak + 0.4, z], 0.2, { ...gilt, b: 0.2 }, { U: [k, 0, 0], n: 8 });
-  // Rose of the sun: a stone ring braced in the arch head by five bars, the eyed sun filling it
-  const rc = [0, sy + 0.92, z], rr = 0.37, tr = { ...bare, b: 0.08 };
+  // Rose window in the arch head: moulded rim, eight mullions from an oculus holding the eyed sun, a foil between each pair,
+  // leaded verdigris glass behind, tied to the arch by two transoms.
+  const rc = [0, sy + 0.98, z], rr = 0.4, tr = { ...bare, b: 0.08 }, at = (a, q) => [Math.cos(a) * q, rc[1] + Math.sin(a) * q, z];
+  s.extrude([circle(rr, 32)], rc, 0.012, { ...patina, b: 0.08 }, { res: s.res * 0.6 });
   s.torus(rc, rr, 0.05, tr, { ax: upright, res: s.res * 0.7 });
-  [0.8, 0.58, 0.62, 0.58, 0.8].forEach((reach, i) => {
-    const c = [Math.cos(i * TAU / 8), Math.sin(i * TAU / 8)];
-    s.tube([[c[0] * rr, rc[1] + c[1] * rr, z], [c[0] * reach, rc[1] + c[1] * reach, z]], 0.045, 0.045, tr, { res: s.res * 0.7 });
-  });
-  for (const k of [-1, 1]) sunburst(s, [0, rc[1], z + k * 0.02], 0.27, { ...gilt, b: 0.2 }, { U: [k, 0, 0], n: 8, eye: { ...rune, v: 0.7 } });
+  s.torus(rc, 0.13, 0.03, tr, { ax: upright, res: s.res * 0.6 });
+  for (let i = 0; i < 8; i++) {
+    const a = i * TAU / 8 + TAU / 16;
+    s.tube([at(a, 0.15), at(a, rr - 0.03)], 0.03, 0.03, tr, { res: s.res * 0.5 });
+    s.torus(at(a + TAU / 16, 0.29), 0.062, 0.022, tr, { ax: upright, res: s.res * 0.4 });
+  }
+  for (const k of [-1, 1]) s.tube([at(k > 0 ? 0 : Math.PI, rr + 0.03), at(k > 0 ? 0 : Math.PI, 0.74)], 0.05, 0.05, tr, { res: s.res * 0.7 });
+  for (const k of [-1, 1]) sunburst(s, [0, rc[1], z + k * 0.03], 0.13, { ...gilt, b: 0.2 }, { U: [k, 0, 0], n: 8, eye: { ...rune, v: 0.7 } });
   // Overgrowth
   cushion(s, [-px - 0.36, 1.66, z], [0.2, 0.05, 0.2]);
   cushion(s, [-0.7, sy + 1.6, z], [0.3, 0.05, 0.14]);
   cushion(s, [px + 0.02, sy + 0.04, z + 0.1], [0.22, 0.05, 0.2]);
   vine(s, [[-w - 0.1, sy + 0.4, z + 0.26], [-w + 0.06, sy, z + 0.28], [-w - 0.02, sy - 0.6, z + 0.27], [-w + 0.04, sy - 1.3, z + 0.26]], R, 0.018);
-  vine(s, [[-0.36, rc[1] - 0.2, z + 0.03], [-0.4, rc[1] - 0.55, z + 0.05], [-0.34, rc[1] - 0.8, z + 0.03]], R, 0.016);
+  vine(s, [[-0.4, rc[1] - 0.06, z + 0.06], [-0.35, rc[1] - 0.22, z + 0.07], [-0.26, rc[1] - 0.33, z + 0.07], [-0.16, rc[1] - 0.39, z + 0.06]], R, 0.016);
   vine(s, [[w + 0.3, sy + 0.5, z + 0.22], [w + 0.4, sy, z + 0.27], [w + 0.34, sy - 0.7, z + 0.27]], R, 0.018);
   vine(s, [[w - 0.1, sy + 0.5, z - 0.24], [w - 0.02, sy - 0.1, z - 0.28], [w + 0.06, sy - 0.8, z - 0.27]], R, 0.018);
   rubble(s, [[0.7, 0.42, 0.1], [1.0, 0.5, 0.07], [-0.9, -0.62, 0.09], [0.5, -0.6, 0.06]], R);
@@ -307,7 +339,7 @@ bake('abbey', 0.051, s => {
 // ============================================================================
 const sector = (r0, r1, a0, a1, n = 4) => [...Array.from({ length: n + 1 }, (_, i) => [Math.cos(lerp(a0, a1, i / n)) * r1, Math.sin(lerp(a0, a1, i / n)) * r1]),
   ...Array.from({ length: n + 1 }, (_, i) => [Math.cos(lerp(a1, a0, i / n)) * r0, Math.sin(lerp(a1, a0, i / n)) * r0])];
-bake('gate', 0.023, s => {
+bake('gate', 0.026, s => {
   const R = rnd(7), r0 = 0.81, r1 = 1.0, n = 24, cy = 1, d = 0.32;
   // Threshold steps
   for (const [hx, y, hz] of [[1.02, 0.03, 0.52], [0.9, 0.1, 0.42]]) bond(s, [0, y, 0], [hx, 0.045, hz], 1, 5, R);
@@ -444,34 +476,41 @@ bake('standard', 0.037, s => {
   s.lights = lights;
 }, LIT);
 
-// Ward-stone: the wall a caster raises on the road. A square bastion one tile wide: battered foot, coursed faces bearing the
-// sun, crenellated crown around a faintly lit ward ring.
+// Ward-stone: the wall a caster raises on the road. A square bastion one tile wide: battered coursed faces bearing the sun,
+// a string course, and a crenellated parapet ringing a faintly lit ward circle.
 bake('wall', 0.034, s => {
   const R = rnd(41), W = 0.44;
-  s.box([0, 0.3, 0], [W - 0.03, 0.29, W - 0.03], dark, { res: 0.06 });
-  stone(s, [0, 0.05, 0], [W + 0.03, 0.055, W + 0.03], { ...course, b: -0.04 });
+  s.box([0, 0.31, 0], [W - 0.04, 0.27, W - 0.04], dark, { res: 0.06 });
+  stone(s, [0, 0.05, 0], [W + 0.035, 0.055, W + 0.035], { ...course, b: -0.06 });
+  // Four courses, each a little in from the one below
   for (let j = 0; j < 4; j++) {
-    const n = 2 + (j % 2), cut = () => { const c = [-W]; for (let i = 1; i < n; i++) c.push(-W + 2 * W * i / n + (R() - 0.5) * 0.08); return [...c, W]; }, cx = cut(), cz = cut();
+    const w = W + 0.012 - j * 0.008, n = 2 + (j % 2), cut = () => { const c = [-w]; for (let i = 1; i < n; i++) c.push(-w + 2 * w * i / n + (R() - 0.5) * 0.08); return [...c, w]; }, cx = cut(), cz = cut();
     for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) {
       if (n === 3 && a === 1 && b === 1) continue;
-      stone(s, [(cx[a] + cx[a + 1]) / 2, 0.165 + j * 0.115, (cz[b] + cz[b + 1]) / 2], [(cx[a + 1] - cx[a]) / 2 - 0.006, 0.052, (cz[b + 1] - cz[b]) / 2 - 0.006], pickStone(R));
+      stone(s, [(cx[a] + cx[a + 1]) / 2, 0.165 + j * 0.112, (cz[b] + cz[b + 1]) / 2], [(cx[a + 1] - cx[a]) / 2 - 0.006, 0.05, (cz[b + 1] - cz[b]) / 2 - 0.006], pickStone(R));
     }
   }
-  stone(s, [0, 0.6, 0], [W + 0.035, 0.03, W + 0.035], { ...course, b: 0.08 });
-  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (a || b)
-    stone(s, [a * (W - 0.07), 0.7, b * (W - 0.07)], [a && b ? 0.1 : b ? 0.085 : 0.075, 0.075, a && b ? 0.1 : a ? 0.085 : 0.075], pickStone(R));
-  // Ward ring set in the crown
+  stone(s, [0, 0.6, 0], [W + 0.03, 0.028, W + 0.03], { ...course, b: 0.04 });
+  // Parapet: a low ring wall, square merlons at the corners and one between them on each side
+  for (let k = 0; k < 4; k++) {
+    const n = [Math.cos(k * TAU / 4), 0, Math.sin(k * TAU / 4)], u = [-n[2], 0, n[0]], o = W - 0.04;
+    const at = (x, y) => [n[0] * o + u[0] * x, y, n[2] * o + u[2] * x], half = (l, h) => [Math.abs(u[0]) * l + Math.abs(n[0]) * 0.045, h, Math.abs(u[2]) * l + Math.abs(n[2]) * 0.045];
+    stone(s, at(0, 0.66), half(W - 0.02, 0.035), { ...bare, b: 0.02 });
+    stone(s, at(0, 0.75), half(0.085, 0.06), pickStone(R));
+  }
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) stone(s, [sx * (W - 0.07), 0.76, sz * (W - 0.07)], [0.085, 0.07, 0.085], pickStone(R));
+  // Ward ring set in the court
   s.torus([0, 0.632, 0], 0.17, 0.014, { ...rune, v: 0.6 }, { res: 0.014 });
   runes(s, 6, i => { const a = i * TAU / 6; return [[Math.cos(a) * 0.1, 0.634, Math.sin(a) * 0.1], [-Math.sin(a), 0, Math.cos(a)], [Math.cos(a), 0, Math.sin(a)]]; }, 0.07, R, rune, 0.5);
   // The sun on each face
   for (let k = 0; k < 4; k++) {
     const n = [Math.cos(k * TAU / 4), 0, Math.sin(k * TAU / 4)], u = [-n[2], 0, n[0]];
-    sunburst(s, [n[0] * (W + 0.012), 0.34, n[2] * (W + 0.012)], 0.12, { ...gilt, b: 0.2 }, { U: u, n: 8 });
+    sunburst(s, [n[0] * (W + 0.004), 0.34, n[2] * (W + 0.004)], 0.12, { ...gilt, b: 0.2 }, { U: u, n: 8 });
   }
-  cushion(s, [-0.33, 0.78, 0.33], [0.1, 0.03, 0.1]);
-  cushion(s, [0.4, 0.04, -0.42], [0.1, 0.04, 0.08]);
-  vine(s, [[-0.36, 0.76, 0.44], [-0.3, 0.5, 0.47], [-0.36, 0.26, 0.46]], R);
-  vine(s, [[0.47, 0.62, -0.2], [0.48, 0.4, -0.12]], R);
+  cushion(s, [-0.36, 0.84, 0.36], [0.07, 0.025, 0.07]);
+  cushion(s, [0.42, 0.06, -0.44], [0.1, 0.035, 0.07]);
+  vine(s, [[-0.38, 0.8, 0.45], [-0.32, 0.55, 0.46], [-0.37, 0.28, 0.46]], R);
+  vine(s, [[0.46, 0.66, -0.2], [0.465, 0.42, -0.12]], R);
 }, LIT);
 
 // ============================================================================
@@ -572,7 +611,8 @@ function sentinel(s, d, full) {
     const bias = a + 0.15 * y + 0.12 * Math.sin(y * 2.3 + 2 * a);
     return ell(a, w, Math.sin(a) > 0 ? f : bk) - recess + lerp(0.29, 0.08, sstep(0.45, 2.2, y)) * folds(bias, 9, 0.5);
   }, cloth, { ...cloak, res: d });
-  for (const a of [0.2, 0.62, -0.35, -0.95, -1.9, -2.5]) for (const sx of [-1, 1])
+  // Fold ridges where the eye meets the cloak; those behind the throne are never seen.
+  for (const a of [0.2, 0.62, -0.35]) for (const sx of [-1, 1])
     s.tube([0.5, 0.9, 1.3, 1.7, 2.05, 2.3].map(y => { const [w, f, bk] = prof(y), q = ell(a, w, a > 0 ? f : bk) - 0.03; return [sx * Math.cos(a) * q, y, -0.25 + Math.sin(a) * q]; }), 0.085, 0.03, cloth, { ...cloak, res: d });
   // Under the cloak: patinated cuirass with a keel, gilt cloak chain, knees, bell sleeves over ringed vambraces, gauntlets on the grip
   s.ball([0, 1.72, -0.22], [0.48, 0.6, 0.34], cloth, { res: d });
@@ -648,7 +688,7 @@ function sentinel(s, d, full) {
   s.lights = lights;
 }
 const drama = { amb: 0.2, sky: 0.3, aoK: 2.1, smooth: 2.6 };
-bake('drake', 0.038, s => sentinel(s, 0.036, false), drama);
+bake('drake', 0.044, s => sentinel(s, 0.042, false), drama);
 bake('reliquary', 0.031, s => sentinel(s, 0.029, true), drama);
 
 // ============================================================================

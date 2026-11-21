@@ -364,7 +364,7 @@ public sealed class World
         // Nothing on foot walks through a tomb: it waits behind it.
         if (ground && tombs.Count > 0)
             foreach (var tomb in tombs)
-                if (tomb != e && OnRoute(e.To, tomb.Tile) && Remaining(e) > Remaining(tomb))
+                if (tomb != e && OnRoute(t, tomb.Tile) && Remaining(e) > Remaining(tomb))
                     speed = (int)Math.Max(0, Math.Min(speed, Remaining(e) - Remaining(tomb) - TombGap));
         Move(e, speed);
     }
@@ -411,7 +411,6 @@ public sealed class World
             if (step < d) { e.X += sx * step; e.Y += sy * step; return 0; }
             e.X = tx + sx * Tile; e.Y = ty + sy * Tile; step -= d;
             e.To = Level.TileAt(e.X, e.Y);
-            if (Prev(e.To) < 0 && dist[e.To] != int.MaxValue && Level.Map[e.To] != Terrain.Spawn) return step;
         }
         return 0;
     }
@@ -459,10 +458,11 @@ public sealed class World
     /// dead end or stands against a Stone Wall is Wall-Slammed.
     void Shove(Enemy e, int distance, int pot)
     {
-        if (e.Doll || e.Frozen > 0 && distance == 0) return;
+        if (e.Doll) return;
         int d = e.Ironclad > 0 ? distance : distance / Mass(e);
         if (e.Ironclad > 0 && e.MagStamp != Tick) { e.MagStamp = Tick; React(Reaction.Magnetize, e); }
-        int left = e.Frozen > 0 || e.Stasis > 0 ? d : Back(e, d);
+        // Ice and stasis hold a foe where it stands: it only slams if a wall is already at its back.
+        int left = e.Frozen > 0 || e.Stasis > 0 ? 0 : Back(e, d);
         if (left > 0 || Level.Neighbors(TileAt(e)).Any(n => Wall[n])) Slam(e, pot);
     }
 
@@ -800,7 +800,7 @@ public sealed class World
         {
             Spell.VitriolVat => near.OrderByDescending(e => e.Armor).ThenBy(Remaining),
             Spell.MartyrsKnot => near.Where(e => e.Martyr == null).OrderBy(e => e.Hp).ThenBy(Remaining),
-            Spell.QuarryEffigy => near.Where(e => !e.Def.Flying || true).OrderByDescending(e => e.Hp).ThenBy(Remaining),
+            Spell.QuarryEffigy => near.OrderByDescending(e => e.Hp).ThenBy(Remaining),
             Spell.OrbitalSling => near.OrderBy(e => e.Ironclad > 0 ? 0 : e.Def.Mass).ThenBy(Remaining),
             _ => near.OrderBy(Remaining),
         };
@@ -1111,13 +1111,10 @@ public sealed class World
         }
         // Heliostats pass the beam on, each once, around corners, keeping its ramp.
         if (t.Spell == Spell.HeliostatMirror) return;
-        stamp++;
         var frontier = Towers.Where(h => h.Spell == Spell.HeliostatMirror && h != t && In(t, h.X, h.Y)).ToList();
         for (int i = 0; i < frontier.Count; i++)
         {
             var h = frontier[i];
-            if (h.Casts == -stamp) continue;
-            h.Casts = h.Casts >= 0 ? h.Casts : 0;
             Fx.Add(new(FxKind.Beam, t.X, t.Y, h.X, h.Y, target.Lum));
             foreach (var o in Enemies.Where(o => !o.Dead && !hitBodies.Contains(o) && In(h, o.X, o.Y)).OrderBy(o => Sq(o.X - h.X) + Sq(o.Y - h.Y)).ThenBy(o => o.Id).Take(h.Mastery ? 3 : RelaySplit).ToList())
             {
@@ -1565,7 +1562,6 @@ public sealed class World
             case Spell.PlagueCenser:
                 foreach (int s in hitTiles)
                 {
-                    if (Surf[s] == Surface.Ember || Steam[s] > 0 && false) continue;
                     Cloud(Miasma, s, Dur(MiasmaTicks));
                     if (m && Surf[s] == Surface.Dry) Set(s, Surface.Mire, Dur(MireTicks) / 2);
                 }

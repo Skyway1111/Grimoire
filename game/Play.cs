@@ -280,20 +280,16 @@ public partial class Play : Control
         LayoutFan();
     }
 
-    /// Opens a school's fan of spells over the bar; asked again, it steps the brush through them.
+    /// Opens a school's fan of spells over the bar with the spell last used from it in hand; asked again, steps through them.
     void OpenFan(School s)
     {
-        if (fan == s)
-        {
-            var spells = Content.SpellsOf(s).ToArray();
-            SetBrush(spells[(Array.IndexOf(spells, brush ?? spells[^1]) + 1) % spells.Length]);
-            return;
-        }
+        var spells = Content.SpellsOf(s).ToArray();
+        if (fan == s) { SetBrush(spells[(Array.IndexOf(spells, brush ?? spells[^1]) + 1) % spells.Length]); return; }
         fan = s;
-        tool = Tool.None;
-        inspectorKey = "";
+        SetBrush(brush is { } b && b.SchoolOf() == s ? b : lastSpell.GetValueOrDefault(s, s.Foundation()));
         BuildFan();
     }
+    readonly Dictionary<School, Spell> lastSpell = [];
 
     void CloseFan() { if (fan == null) return; fan = null; BuildFan(); }
 
@@ -390,8 +386,8 @@ public partial class Play : Control
         int size = 16;
         while (size > 11 && Ui.Display.GetStringSize(name, HorizontalAlignment.Left, -1, size).X > t.Size.X - 8) size--;
         t.DrawString(Ui.Display, new Vector2(0, 85), name, HorizontalAlignment.Center, t.Size.X, size, sel ? Ui.GoldBright : poor ? Ui.Muted : Ui.Text.Lerp(Ui.GoldBright, t.Hot));
-        if (held == null) t.DrawString(Ui.Caps, new Vector2(cx + 22, 106), "FROM", HorizontalAlignment.Left, -1, 10, Ui.TextDim);
-        Price(t, held == null ? cx - 8 : cx, 105, cost, poor);
+        if (held == null) t.DrawString(Ui.Caps, new Vector2(cx - 44, 105), "FROM", HorizontalAlignment.Left, -1, 10, Ui.TextDim);
+        Price(t, held == null ? cx + 10 : cx, 105, cost, poor);
         t.DrawString(Ui.Strong, new Vector2(16, 20), (((int)s + 1) % 10).ToString(), fontSize: 13, modulate: Ui.TextDim with { A = 0.7f });
     }
 
@@ -439,7 +435,12 @@ public partial class Play : Control
         Price(t, t.Size.X / 2, 98, cost, Gold < cost, 15);
     }
 
-    void SetBrush(Spell? s) { brush = s; tool = Tool.None; if (s != null) selected = -1; inspectorKey = ""; Sfx.Play("ui_click", -8); }
+    void SetBrush(Spell? s)
+    {
+        brush = s; tool = Tool.None; inspectorKey = "";
+        if (s is { } spell) { selected = -1; lastSpell[spell.SchoolOf()] = spell; }
+        Sfx.Play("ui_click", -8);
+    }
     void SetTool(Tool k) { tool = tool == k ? Tool.None : k; brush = null; CloseFan(); inspectorKey = ""; }
 
     // ---------- map input ----------
@@ -902,7 +903,7 @@ public partial class Play : Control
         Para($"[b]LAWS[/b]  {string.Join($"[color=#{Ui.Hex(Ui.Muted)}] · [/color]", Ui.Refs(Content.Glossary[d.Name]).Where(t => t.Kind == Kind.Law).Select(t => Ui.Ref(t)))}", 16, Ui.TextDim);
         RuleRow();
         Para($"[i]{d.Lore}[/i]", 16, Ui.TextDim);
-        Para(fan == s ? "Choose a spell above, then click a glowing pad." : "Click to open its spells.", 15, Ui.Muted);
+        Para(fan == s ? "Choose a spell above, then click a glowing pad." : "Click to see its five spells.", 15, Ui.Muted);
     }
 
     void InspectSpell(Spell sp)
@@ -1446,6 +1447,7 @@ public partial class Play : Control
 
     public void Showcase(Solution s, int waveIndex, double seconds, Vector2I? select, float[]? cam = null)
     {
+        waveIndex = Math.Clamp(waveIndex, 0, level.Waves.Length - 1);
         board = s.For(waveIndex).Clone();
         wave = waveIndex;
         foreach (var (start, layout) in s.From)

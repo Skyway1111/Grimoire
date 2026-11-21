@@ -12,6 +12,9 @@ switch (args.FirstOrDefault())
     case "run" when args.Length >= 3:
         RunSolution(Level.Load(args[1]), args[2]);
         break;
+    case "lab" when args.Length >= 4:
+        Lab(Level.Load(args[1]), int.Parse(args[2]) - 1, args[3]);
+        break;
     case "sweep" when args.Length >= 2:
         Sweep(Level.Load(args[1]), args.Length > 2 ? int.Parse(args[2]) : 20000, args.Length > 3 ? int.Parse(args[3]) : 1);
         break;
@@ -21,6 +24,7 @@ switch (args.FirstOrDefault())
             sim show  <level> [solution]      map with coordinates (and board)
             sim run   <level> <solution>      play every wave, print the lab report
             sim sweep <level> [n] [seed]      random boards -> histograms + dominant sockets
+            sim lab   <level> <wave> <board>  one wave on a board, budget ignored: "x,y=Socket;x,y=Socket;wall x,y;conduit x,y"
             """);
         break;
 }
@@ -52,6 +56,19 @@ static void RunSolution(Level lv, string path)
     foreach (var w in r.Waves)
         foreach (var (line, i) in w.Lines().Select((l, i) => (l, i))) Console.WriteLine(i == 0 ? line : "        " + line);
     Console.WriteLine(r.Solved ? $"SOLVED  gold {r.Gold}  time {Sec(r.Ticks)}  footprint {r.Footprint}  lives {r.LivesLeft}/{lv.Lives}" : "FAILED");
+}
+
+static void Lab(Level lv, int wave, string spec)
+{
+    var b = new Board();
+    int Xy(string xy) { var p = xy.Split(','); return int.Parse(p[1]) * lv.W + int.Parse(p[0]); }
+    foreach (var part in spec.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        if (part.StartsWith("wall ")) b.Walls.Add(Xy(part[5..]));
+        else if (part.StartsWith("conduit ")) b.Conduits.Add(Xy(part[8..]));
+        else { var kv = part.Split('='); b.Pedestals[Xy(kv[0])] = Socket.Parse(kv[1]); }
+    var w = new World(lv, wave, b, lv.Lives);
+    while (!w.Done) w.Step();
+    foreach (var line in w.Result.Lines()) Console.WriteLine(line);
 }
 
 static void Sweep(Level lv, int n, int seed)
@@ -104,6 +121,14 @@ static void Sweep(Level lv, int n, int seed)
         .OrderByDescending(x => x.Win / Math.Max(x.All, 1e-9)).ToArray();
     foreach (var (row, i) in table.Select((r, i) => (r, i)).Where(x => x.i < 6 || x.i >= table.Length - 4))
         Console.WriteLine((i == table.Length - 4 && table.Length > 10 ? "...\n" : "") + $"{row.Name,-16} {row.Win,7:P0} {row.All,8:P0} {row.Win / Math.Max(row.All, 1e-9),6:0.0}x");
+
+    // Each spell anywhere on a board, carrier or infusion: the many-uses test (magic.md) for the whole catalogue.
+    Console.WriteLine("\nspell             in wins   in all   lift");
+    var spells = AllSpells.Where(x => lv.Schools.Contains(x.SchoolOf()))
+        .Select(x => (Name: x.ToString(), Win: won.Count(i => sols[i].From.Values.Any(b => b.Pedestals.Values.Any(p => p.Carrier == x || p.Infusion == x))) / (double)won.Length,
+            All: sols.Count(so => so.From.Values.Any(b => b.Pedestals.Values.Any(p => p.Carrier == x || p.Infusion == x))) / (double)sols.Count))
+        .OrderByDescending(x => x.Win / Math.Max(x.All, 1e-9));
+    foreach (var row in spells) Console.WriteLine($"{row.Name,-16} {row.Win,7:P0} {row.All,8:P0} {row.Win / Math.Max(row.All, 1e-9),6:0.00}x");
 
     foreach (var (label, key) in new (string, Func<LevelResult, int>)[] { ("gold", r => r.Gold), ("time", r => r.Ticks), ("footprint", r => r.Footprint) })
     {

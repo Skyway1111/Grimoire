@@ -11,8 +11,8 @@ const herb   = finish('leaf', material(0x040b14, 0x081c1b, 0x0f3027, 0x1a4835, 0
 const rose   = finish('cloth', material(0x1c0b20, 0x381432, 0x5a2248, 0x823860, 0xac5c7c, 0xd896a4));
 const butter = finish('cloth', material(0x241a0e, 0x463418, 0x6e5426, 0x9a7c3c, 0xc4a862, 0xe8d69c));
 const pearl  = finish('cloth', material(0x141e38, 0x2c4266, 0x54769c, 0x8cb0c8, 0xc8e0e8, 0xf4fffa));
-const cap    = finish('wax', material(0x180812, 0x340e18, 0x58181e, 0x802822, 0xac462a, 0xd47646));
-const ochre  = finish('wax', material(0x1c120e, 0x382414, 0x5a3c1e, 0x825c2e, 0xac8448, 0xd4b278));
+const cap    = finish('wax', material(0x16080f, 0x2a0c18, 0x431523, 0x5e2130, 0x7c3640, 0xa05a5a));
+const ochre  = finish('wax', material(0x18110e, 0x2f2116, 0x4a3520, 0x6a4f2e, 0x8e7046, 0xb49a70));
 const stem   = finish('wax', material(0x1a1a2c, 0x3a3a50, 0x666878, 0x9a9c9e, 0xcccabc, 0xf2eede));
 const granite = material(0x0b0a1a, 0x16172e, 0x262a46, 0x3e4864, 0x627086, 0x94a4b0);
 const spore  = glow(0x5a2a7a, 0xa050c0, 0xe09af0, 0xffe0ff);
@@ -52,17 +52,18 @@ function clump(mat, c, r, o = {}) {
     let d;
     do d = [R() * 2 - 1, R() * 2 - 1, R() * 2 - 1]; while (dot(d, d) > 1 || dot(d, d) < 0.05 || norm(d)[1] < -0.4);
     d = norm(d);
-    const edge = Math.abs(d[1]) < 0.32 && R() < rim, shell = edge ? 1 + 0.16 * R() : 0.82 + 0.2 * R(), big = edge ? 1.2 : 0.8 + 0.4 * R();
+    const edge = Math.abs(d[1]) < 0.32 && R() < rim, shell = edge ? 1 + 0.16 * R() : 0.84 + 0.18 * R(), big = edge ? 1.2 : 0.85 + 0.35 * R();
     const x = d[0] * rx * shell, out = Math.max(0, x / rx);
     const p = add(c, turn([x, d[1] * ry * shell - droop * out * out, d[2] * rz * shell]));
     const nrm = turn(norm([d[0] * Math.sqrt(ry / rx), d[1] + (edge ? 0.15 : 0.4), d[2] * Math.sqrt(ry / rz)]));
     const a = (R() - 0.5) * 1.7, rad = norm([d[0], 0, d[2]]), side = [-rad[2], 0, rad[0]];
-    const e = turn(comb ? [0.8, -0.3 - droop * out, d[2] * 1.5 + (R() - 0.5) * 0.4] : [rad[0] * Math.cos(a) + side[0] * Math.sin(a), -0.35 - droop * out, rad[2] * Math.cos(a) + side[2] * Math.sin(a)]);
+    const e = turn(comb ? [0.8, -0.3 - droop * out, d[2] * 1.5 + (R() - 0.5) * 0.4] : [rad[0] * Math.cos(a) + side[0] * Math.sin(a), -0.22 - droop * out, rad[2] * Math.cos(a) + side[2] * Math.sin(a)]);
+    // Tone in broad steps: the lobe's top and sunward flank catch the light, its belly falls to indigo, never to black.
     const lit = dot(turn(d), SUN) * 0.5 + 0.5;
-    const tone = 0.1 + 0.4 * (d[1] * 0.5 + 0.5) + 0.4 * lit * lit + tip * out * out + band + (R() - 0.5) * 0.12;
-    leaf(mat, d[1] < -0.1 ? tone * 0.55 : tone, p, nrm, e, l * big, w * big);
+    const tone = 0.12 + 0.36 * (d[1] * 0.5 + 0.5) + 0.36 * lit * lit + tip * out * out + band + (R() - 0.5) * 0.07;
+    leaf(mat, d[1] < -0.1 ? 0.1 + tone * 0.45 : tone, p, nrm, e, l * big, w * big);
   }
-  S.ball(add(c, turn([0, -droop * 0.25, 0])), [rx * 0.7, ry * 0.62, rz * 0.7], { ...soft(mat), mod: () => -0.3 }, { ax: rotY(-yaw), res: Math.max(S.res * 1.6, 0.05 + rx * 0.12) });
+  S.ball(add(c, turn([0, -droop * 0.25, 0])), [rx * 0.72, ry * 0.64, rz * 0.72], { ...soft(mat), mod: () => -0.24 }, { ax: rotY(-yaw), res: Math.max(S.res * 1.6, 0.05 + rx * 0.12) });
 }
 
 // Small bright specks (blossom, fruit, frost) over the top of a mass.
@@ -76,16 +77,18 @@ function specks(mat, c, r, sprays, size, tone = 0.95) {
   }
 }
 
-const bark = m => ({ ...m, mod: (x, y, z) => 0.1 * Math.sin(Math.atan2(z, x) * 4 + y * 6 + 2 * Math.sin(y * 5)) });
+// Bark in raised plates between furrows that wind up the trunk.
+const bark = m => ({ ...m, mod: (x, y, z) => { const a = Math.atan2(z, x) * 7 / TAU + y * 0.7 + 0.15 * Math.sin(y * 9); return 0.22 * (Math.abs(a - Math.floor(a) - 0.5) * 2 - 0.55); } });
 
-// Gnarled broadleaf: sinuous flared trunk, clawing roots, elbowed boughs each carrying a layered pad of leaves.
-function broadleaf({ trunk, leaves, h, r, lean, nb, reach, l, flat = 0.44, droop = 0 }) {
+// Gnarled broadleaf: sinuous flared trunk, clawing roots, elbowed boughs each carrying a domed lobe of leaves, lobes
+// filled between so the crown reads as one mass with a broken outline.
+function broadleaf({ trunk, leaves, h, r, lean, nb, reach, l, flat = 0.56, droop = 0, shade = 0 }) {
   const ph = R() * TAU, G = { ...S.grp(r * 0.8), res: S.res }, W = bark(trunk);
   const tr = t => [lean[0] * h * t * t + r * 1.2 * Math.sin(t * 5.5 + ph) * t, GROUND + h * t, lean[1] * h * t * t + r * 1.2 * Math.cos(t * 4.3 + ph) * t];
-  S.tube(B.path(12, tr), t => r * (1.1 - 0.66 * t + 0.8 * (1 - t) ** 6), 0, W, { bump: [r * 0.22, 1.5 / r], ...G });
+  S.tube(B.path(12, tr), t => r * (1.1 - 0.62 * t + 0.9 * (1 - t) ** 6), 0, W, { bump: [r * 0.22, 1.5 / r], ...G });
   for (let k = 0; k < 6; k++) {
-    const a = k / 6 * TAU + R() * 0.7, len = r * (3.2 + R() * 2.6), bend = (R() - 0.5) * 1.4;
-    S.tube(B.path(5, t => [Math.cos(a + bend * t) * len * t, GROUND + r * 1.8 * (1 - t) ** 2 - 0.035 * t, Math.sin(a + bend * t) * len * t]), r * 0.6, r * 0.13, W, G);
+    const a = k / 6 * TAU + R() * 0.7, len = r * (2.8 + R() * 2.2), bend = (R() - 0.5) * 1.4;
+    S.tube(B.path(5, t => [Math.cos(a + bend * t) * (r * 0.4 + len * t), GROUND + r * 2.4 * (1 - t) ** 1.6 + 0.02 * Math.sin(Math.PI * t), Math.sin(a + bend * t) * (r * 0.4 + len * t)]), r * 0.62, r * 0.12, W, G);
   }
   for (let k = 0; k < 3; k++)
     S.tube(B.path(9, u => { const t = u * 0.78, p = tr(t), a = ph + k * 2.1 + t * 5.5, w = r * (1.02 - 0.6 * t + 0.8 * (1 - t) ** 6); return [p[0] + Math.cos(a) * w, p[1], p[2] + Math.sin(a) * w]; }), r * 0.34, r * 0.14, W, G);
@@ -93,24 +96,27 @@ function broadleaf({ trunk, leaves, h, r, lean, nb, reach, l, flat = 0.44, droop
     const a = R() * TAU, p = tr(t);
     S.ball([p[0] + Math.cos(a) * r * 0.75, p[1], p[2] + Math.sin(a) * r * 0.75], r * 0.42, W, G);
   }
-  const top = tr(1), pads = [{ c: add(top, [0, reach * 0.1, 0]), r: [reach * 0.4, reach * 0.4 * flat * 1.2, reach * 0.4], yaw: 0 }];
+  const top = tr(1), crown = add(top, [0, reach * 0.16, 0]), pads = [{ c: crown, r: [reach * 0.4, reach * 0.4 * flat * 1.2, reach * 0.4], yaw: 0, fill: true }];
   for (let k = 0; k < nb; k++) {
     const f = k / (nb - 1), a = k * 2.4 + ph + R() * 0.5, from = tr(0.44 + 0.46 * f), out = reach * (1 - 0.5 * f) * (0.84 + 0.3 * R());
     const dir = [Math.cos(a), 0, Math.sin(a)], side = [-dir[2] * (k % 2 ? 1 : -1), 0, dir[0] * (k % 2 ? 1 : -1)];
     const tip = [from[0] + dir[0] * out, GROUND + h * (0.78 + 0.26 * f) + (R() - 0.5) * 0.12, from[2] + dir[2] * out];
     const elbow = add(mix(from, tip, 0.5), [side[0] * out * 0.2, 0.1, side[2] * out * 0.2]);
     S.tube([from, add(mix(from, elbow, 0.5), [0, -0.05, 0]), elbow, tip], r * (0.5 - 0.18 * f), 0.028, W, G);
-    const pr = reach * (0.36 + 0.1 * R()) * (1 - 0.22 * f);
+    const pr = reach * (0.38 + 0.1 * R()) * (1 - 0.2 * f);
     pads.push({ c: add(tip, [0, pr * flat * 0.4, 0]), r: [pr, pr * flat, pr * (0.86 + 0.25 * R())], yaw: a });
+    // A lobe between the bough's pad and the crown closes the gap the eye would read as a stack of discs.
+    const fill = add(mix(tip, crown, 0.45), [0, pr * flat * 0.15, 0]), fr = pr * 0.66;
+    pads.push({ c: fill, r: [fr, fr * flat * 1.1, fr], yaw: a + 0.8, fill: true });
     for (let j = 0, m = f < 0.7 ? 2 : 1; j < m; j++) {
-      const sr = pr * (0.62 + 0.14 * R()), sg = j ? -1 : 1;
+      const sr = pr * (0.66 + 0.14 * R()), sg = j ? -1 : 1;
       const c = add(mix(from, tip, 0.5 + 0.2 * j), [side[0] * sg * pr * 1.05, -0.06 - 0.1 * R(), side[2] * sg * pr * 1.05]);
       S.tube([elbow, add(c, [0, -sr * flat * 0.3, 0])], 0.03, 0.018, W, { res: S.res });
       pads.push({ c, r: [sr, sr * flat, sr], yaw: a + sg });
     }
   }
   const mid = pads.reduce((m, p) => add(m, p.c.map(v => v / pads.length)), [0, 0, 0]);
-  for (const p of pads) clump(leaves, p.c, p.r, { l, yaw: p.yaw, droop: droop * p.r[0], band: 0.1 * dot(norm(add(p.c, mid.map(v => -v))), SUN) + 0.16 * (p.c[1] - mid[1]) / h + (R() - 0.5) * 0.06 });
+  for (const p of pads) clump(leaves, p.c, p.r, { l, yaw: p.yaw, droop: droop * p.r[0], band: shade + 0.1 * dot(norm(add(p.c, mid.map(v => -v))), SUN) + 0.16 * (p.c[1] - mid[1]) / h + (R() - 0.5) * 0.06 });
   return pads;
 }
 
@@ -121,29 +127,36 @@ function drop(p, len, thread, light, size = 0.022) {
 }
 
 flora('alder', 0.045, () => {
-  const pads = broadleaf({ trunk: wood, leaves: teal, h: 1.62, r: 0.105, lean: [0.14, -0.08], nb: 6, reach: 0.98, l: 0.04 });
+  const pads = broadleaf({ trunk: wood, leaves: teal, h: 1.62, r: 0.105, lean: [0.14, -0.08], nb: 6, reach: 0.98, l: 0.048 });
   pads.forEach((p, i) => {
     specks(pearl, p.c, p.r, 2, 0.014);
-    if (i % 3 === 1) drop(add(p.c, [p.r[0] * 0.5, -p.r[1] * 0.6, 0]), 0.16 + R() * 0.3, moss, moon);
+    if (i === 4 || i === 13) drop(add(p.c, [p.r[0] * 0.5, -p.r[1] * 0.6, 0]), 0.16 + R() * 0.3, moss, moon);
   });
 });
 
+// Vesper: a weeping violet crown, its strands trailing from the outer lobes, a few of them ending in a ghost-light drop.
 flora('vesper', 0.045, () => {
-  const pads = broadleaf({ trunk: birch, leaves: violet, h: 1.78, r: 0.095, lean: [-0.13, 0.1], nb: 6, reach: 0.94, l: 0.04, flat: 0.52, droop: 0.3 });
-  pads.forEach((p, i) => {
-    specks(rose, p.c, p.r, 3, 0.014);
-    for (let j = 0; j < 4; j++) {
-      const a = R() * TAU, len = 0.14 + R() * 0.26, x = p.c[0] + Math.cos(a) * p.r[0] * 0.8, z = p.c[2] + Math.sin(a) * p.r[2] * 0.8;
-      for (let y = 0; y < len; y += 0.036)
-        leaf(violet, 0.55 + 0.4 * y / len + (R() - 0.5) * 0.15, [x + (R() - 0.5) * 0.03, p.c[1] - p.r[1] * 0.5 - y, z + (R() - 0.5) * 0.03],
-          [Math.cos(a), 0.3, Math.sin(a)], [0, -1, 0], 0.03 * (1 - 0.5 * y / len), 0.022 * (1 - 0.5 * y / len));
-      if ((i + j) % 4 === 0) drop([x, p.c[1] - p.r[1] * 0.5 - len, z], 0.08 + R() * 0.2, violet, ghost, 0.03);
+  const pads = broadleaf({ trunk: birch, leaves: violet, h: 1.78, r: 0.095, lean: [-0.13, 0.1], nb: 6, reach: 0.94, l: 0.048, flat: 0.62, droop: 0.22, shade: -0.1 });
+  let hung = 0;
+  pads.forEach(p => {
+    specks(rose, p.c, p.r, 2, 0.014);
+    if (p.fill) return;
+    for (let j = 0; j < 3; j++) {
+      const a = R() * TAU, len = 0.18 + R() * 0.3, x = p.c[0] + Math.cos(a) * p.r[0] * 0.85, z = p.c[2] + Math.sin(a) * p.r[2] * 0.85;
+      // A strand swings out and down, its leaves stepping side to side so the edge reads ragged, not as a rod.
+      for (let y = 0, k = 0; y < len; y += 0.036, k++) {
+        const sway = (k % 2 ? 1 : -1) * 0.012, q = y / len;
+        leaf(violet, 0.24 + 0.32 * q + (R() - 0.5) * 0.08, [x + Math.cos(a) * (y * 0.25 + sway) - Math.sin(a) * sway, p.c[1] - p.r[1] * 0.4 - y, z + Math.sin(a) * (y * 0.25 + sway) + Math.cos(a) * sway],
+          [Math.cos(a), 0.3, Math.sin(a)], [Math.cos(a) * 0.3, -1, Math.sin(a) * 0.3], 0.036 * (1 - 0.45 * q), 0.024 * (1 - 0.5 * q));
+        if (k % 3 === 2) leaf(rose, 0.5 + 0.3 * q, [x + Math.cos(a) * (y * 0.25 + 0.012), p.c[1] - p.r[1] * 0.4 - y, z + Math.sin(a) * (y * 0.25 + 0.012)], [Math.cos(a), 0.4, Math.sin(a)], [0, -1, 0], 0.011, 0.009);
+      }
+      if (j === 0 && hung++ % 2 === 0) drop([x + Math.cos(a) * len * 0.25, p.c[1] - p.r[1] * 0.4 - len, z + Math.sin(a) * len * 0.25], 0.06 + R() * 0.16, violet, ghost, 0.028);
     }
   });
 });
 
 flora('emberleaf', 0.045, () => {
-  const pads = broadleaf({ trunk: granite, leaves: rust, h: 1.5, r: 0.1, lean: [0.1, 0.13], nb: 7, reach: 1.0, l: 0.04, flat: 0.3 });
+  const pads = broadleaf({ trunk: granite, leaves: rust, h: 1.5, r: 0.1, lean: [0.1, 0.13], nb: 7, reach: 1.0, l: 0.048, flat: 0.4 });
   for (const p of pads) specks(butter, p.c, p.r, 2, 0.014, 0.9);
   for (let i = 0; i < 46; i++) {
     const a = R() * TAU, u = 0.2 + R() * 0.75;
@@ -151,7 +164,7 @@ flora('emberleaf', 0.045, () => {
   }
 });
 
-// Swamp conifer: fluted buttress and knees, tiers of drooping needle fans with pale tips.
+// Swamp conifer: fluted buttress and knees, tiers of downswept needle fans that overlap into one jagged spire.
 function conifer({ trunk, leaves, h, spread, tiers, per, r, start = 0.22, flutes = 0, l = 0.04 }) {
   const G = { ...S.grp(r * 0.7), res: S.res }, W = bark(trunk);
   S.tube([[0, GROUND, 0], [0.02, GROUND + h * 0.5, -0.015], [0, GROUND + h * 0.98, 0]], t => r * (1 - 0.86 * t + 0.6 * (1 - t) ** 8), 0, W, { bump: [r * 0.2, 1.5 / r], ...G });
@@ -161,23 +174,24 @@ function conifer({ trunk, leaves, h, spread, tiers, per, r, start = 0.22, flutes
     if (k % 2) S.lathe([Math.cos(a + 0.5) * len * 1.5, GROUND - 0.02, Math.sin(a + 0.5) * len * 1.5], 0.07 + R() * 0.08, [0.034, 0.012], W, { res: S.res });
   }
   for (let i = 0; i < tiers; i++) {
-    const f = i / (tiers - 1), y = GROUND + h * (start + (0.93 - start) * f), reach = spread * (1 - 0.8 * f), m = Math.round(per[0] + (per[1] - per[0]) * f);
+    const f = i / (tiers - 1), y = GROUND + h * (start + (0.9 - start) * f), reach = spread * (0.16 + 0.84 * (1 - f) ** 0.9), m = Math.round(per[0] + (per[1] - per[0]) * f);
     for (let j = 0; j < m; j++) {
-      const a = (j / m + i * 0.31) * TAU + (R() - 0.5) * 0.3, len = reach * (0.82 + 0.34 * R());
-      const c = [Math.cos(a) * len * 0.52, y, Math.sin(a) * len * 0.52];
-      if (f < 0.7) S.tube([[0, y + len * 0.2, 0], c], 0.022, 0.014, W, { res: S.res });
-      clump(leaves, c, [len * 0.52, len * 0.1 + 0.022, len * 0.24 + 0.03], { l, comb: true, yaw: a, droop: len * 0.24, tip: 0.4, band: -0.1 + 0.14 * f + (R() - 0.5) * 0.06, rim: 0.5 });
+      const a = (j / m + i * 0.31) * TAU + (R() - 0.5) * 0.3, len = reach * (0.84 + 0.3 * R());
+      const c = [Math.cos(a) * len * 0.5, y, Math.sin(a) * len * 0.5];
+      if (f < 0.6) S.tube([[0, y + len * 0.2, 0], c], 0.022, 0.014, W, { res: S.res });
+      clump(leaves, c, [len * 0.52, len * 0.15 + 0.03 + 0.04 * f * f, len * 0.26 + 0.03], { l, comb: true, yaw: a, droop: len * 0.3, tip: 0.36, band: -0.12 + 0.16 * f + (R() - 0.5) * 0.05, rim: 0.5 });
     }
   }
-  clump(leaves, [0, GROUND + h * 0.98, 0], [0.07, 0.16, 0.07], { l: l * 0.8, band: 0.08, rim: 0.6 });
+  clump(leaves, [0, GROUND + h * 0.93, 0], [0.055, 0.2, 0.055], { l: l * 0.75, comb: true, droop: 0.04, band: 0.04, rim: 0.6 });
+  S.stroke([[0, GROUND + h * 0.98, 0], [0.004, GROUND + h * 1.06, 0], [0, GROUND + h * 1.1, 0.004]], 0.018, 0.004, { ...leaves, b: 0.1 });
 }
 
 flora('cypress', 0.045, () => {
-  conifer({ trunk: wood, leaves: fir, h: 1.85, spread: 0.68, tiers: 5, per: [7, 4], r: 0.085, flutes: 7 });
+  conifer({ trunk: wood, leaves: fir, h: 1.85, spread: 0.68, tiers: 6, per: [7, 4], r: 0.085, flutes: 7, l: 0.044 });
 });
 
 flora('spiretree', 0.045, () => {
-  conifer({ trunk: wood, leaves: spruce, h: 2.55, spread: 0.52, tiers: 8, per: [6, 3], r: 0.075, start: 0.3, flutes: 4, l: 0.036 });
+  conifer({ trunk: wood, leaves: spruce, h: 2.55, spread: 0.54, tiers: 10, per: [6, 3], r: 0.075, start: 0.26, flutes: 4, l: 0.042 });
 });
 
 // Curved blade rising h from `at`, its tip leaning by `lean` [x, z]; dark root to light tip.
@@ -257,7 +271,8 @@ function shroom(at, h, cr, capMat, { lean = [0, 0], spots = 7, dome = 0.72, stal
   }
 }
 
-const mossy = (m, min = 0.85) => ({ ...m, top: { r: moss.r, min } });
+// Moss on the tops, a step darker than the stone's own light so it sits in the stone rather than glowing on it.
+const mossy = (m, min = 0.85) => ({ ...m, mod: (x, y, z, ny, A) => (m.mod ? m.mod(x, y, z, ny, A) : 0) - (ny > min - 0.25 ? 0.16 : 0), top: { r: moss.r, min } });
 // Glow that is brightest on top and deepens underneath (r is a stand-in so the bake keeps the picked stop).
 const shine = m => ({ r: bone.r, em: true, tex: (x, y, z, ny) => m.r[Math.max(0, Math.min(m.r.length - 1, Math.floor((0.2 + 0.75 * ny) * m.r.length)))] });
 // Moss cushion with a few sunlit sprigs.
