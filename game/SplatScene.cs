@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Threading.Tasks;
 using Godot;
 using Grimoire;
 
@@ -39,6 +40,21 @@ public partial class SplatScene : Node3D
         GlowHdrLuminanceCap = 24, GlowBlendMode = Godot.Environment.GlowBlendModeEnum.Additive
     };
 
+    // Views of one world. Child viewports draw before the main one; a marker bit in a camera's cull mask tells the splat
+    // shader which view it is drawing: the moon's (depth of whatever moves) or the water's (the world mirrored).
+    const uint Land = 1, Movers = 2, Effect = 4, Screen = 8, Mirrored = 16, ShadowView = 1 << 18, MirrorView = 1 << 19;
+    static readonly Godot.Environment Plain = new() { BackgroundMode = Godot.Environment.BGMode.Color, BackgroundColor = Colors.Black },
+        Distant = new() { BackgroundMode = Godot.Environment.BGMode.Color, BackgroundColor = new Color(1, 1, 0) };
+
+    static Camera3D View(Node parent, Vector2I size, uint mask, Godot.Environment environment, out SubViewport view)
+    {
+        view = new SubViewport { Size = size, UseHdr2D = true, RenderTargetUpdateMode = SubViewport.UpdateMode.Always };
+        var cam = new Camera3D { Projection = Camera3D.ProjectionType.Orthogonal, CullMask = mask, Environment = environment, Current = true };
+        view.AddChild(cam);
+        parent.AddChild(view);
+        return cam;
+    }
+
     /// Renders the scene inside host at up to Rows rows.
     public static void Mount(Control host, SplatScene scene)
     {
@@ -64,8 +80,8 @@ public partial class SplatScene : Node3D
     float pixelScale = 1;
 
     /// One Gaussian of a sculpture: its ramp row, kind (Solid..Glow), sky light and openness from the bake, surface normal,
-    /// and the lantern and water-bounce light the map bakes into it.
-    readonly record struct Splat(Transform3D Transform, Vector3 Normal, int Row, int Kind, float Light, float Open, float Lamp = 0, float Bounce = 0);
+    /// and what the map bakes into it: lantern light, water bounce, how much of the moon it sees.
+    readonly record struct Splat(Transform3D Transform, Vector3 Normal, int Row, int Kind, float Light, float Open, float Lamp = 0, float Bounce = 0, float Moon = 1);
     const int Solid = 0, Glow = 3;
     readonly Dictionary<int, Node3D> walls = [];
     readonly Dictionary<int, Pedestal> sockets = [];
@@ -80,6 +96,9 @@ public partial class SplatScene : Node3D
     protected Camera3D camera = null!;
     protected Node3D stage = null!;
     protected ShaderMaterial? waterMat;
+    Camera3D? mirror;
+    SubViewport? mirrorView;
+    float waterLevel;
     protected Level level = null!;
     Vector3 focus, targetFocus;
     float yaw, pitch, zoom, targetYaw, targetPitch, targetZoom, sideShift;
@@ -123,8 +142,16 @@ public partial class SplatScene : Node3D
         lightPri[slot] = score;
     }
 
+    // Where the water was last struck: xz, when, how hard.
+    readonly Vector4[] ripples = new Vector4[24];
+    int ripple;
+    float now;
+    /// Rings spread on the water from p (if there is water there).
+    protected void Ripple(Vector3 p, float strength) => ripples[ripple++ % 24] = new Vector4(p.X, p.Z, now, strength);
+
     protected void FlushLights()
     {
+        now += (float)GetProcessDeltaTime();
         gaussian.SetShaderParameter("u_light_pos", lightPos);
         gaussian.SetShaderParameter("u_light_col", lightCol);
         gaussian.SetShaderParameter("u_light_count", lightCount);
@@ -133,6 +160,8 @@ public partial class SplatScene : Node3D
             waterMat.SetShaderParameter("u_light_pos", lightPos);
             waterMat.SetShaderParameter("u_light_col", lightCol);
             waterMat.SetShaderParameter("u_light_count", lightCount);
+            waterMat.SetShaderParameter("u_ripples", ripples);
+            waterMat.SetShaderParameter("u_now", now);
         }
     }
 
@@ -193,12 +222,6 @@ public partial class SplatScene : Node3D
         }
     }
 
-    static Color Resolve(Splat splat)
-    {
-        var ramp = ramps[splat.Row];
-        return ramp[Math.Clamp((int)(splat.Light * ramp.Length), 0, ramp.Length - 1)];
-    }
-
     void Portal(Node3D parent, Vector3 p, float diameter, float yaw, Ramp ramp, float spinSpeed)
     {
         portals.Add((p, diameter * 0.5f, yaw, ramp));
@@ -214,9 +237,9 @@ public partial class SplatScene : Node3D
 
     void Effects(Node3D parent, Aabb bounds)
     {
-        parent.AddChild(light = new SplatLight(radiance) { CustomAabb = bounds });
-        parent.AddChild(ink = new SplatLight(gaussian) { CustomAabb = bounds });
-        parent.AddChild(shade = new SplatLight(umbra) { CustomAabb = bounds });
+        parent.AddChild(light = new SplatLight(radiance) { CustomAabb = bounds, Layers = Effect });
+        parent.AddChild(ink = new SplatLight(gaussian) { CustomAabb = bounds, Layers = Effect });
+        parent.AddChild(shade = new SplatLight(umbra) { CustomAabb = bounds, Layers = Screen });
     }
 
     // A funnel of ink streaks spiralling into a dark throat, embers of light escaping the rim.
@@ -246,7 +269,7 @@ public partial class SplatScene : Node3D
     }
 
     // Instance layout the shaders read. COLOR: row + 256 kind, sky light (7 bits) + 128 openness (4 bits), lantern, bounce.
-    // CUSTOM: octahedral normal, then a creature's two gait weights. (The GPU keeps both as half floats.)
+    // CUSTOM: octahedral normal, then a creature's two gait weights or the land's baked moonlight. (The GPU keeps both as half floats.)
     static MultiMesh Pack(IReadOnlyList<Splat> splats, bool creature = false, bool flying = false)
     {
         var data = new float[splats.Count * 20];
@@ -260,7 +283,7 @@ public partial class SplatScene : Node3D
                 (int)(Mathf.Clamp(s.Light, 0, 1) * 127.99f) + 128 * (int)(Mathf.Clamp(s.Open, 0, 1) * 15.99f), s.Lamp, s.Bounce));
             var n = s.Normal / (Mathf.Abs(s.Normal.X) + Mathf.Abs(s.Normal.Y) + Mathf.Abs(s.Normal.Z));
             if (n.Y < 0) n = new Vector3((1 - Mathf.Abs(n.Z)) * (n.X >= 0 ? 1 : -1), 0, (1 - Mathf.Abs(n.X)) * (n.Z >= 0 ? 1 : -1));
-            data[j + 16] = n.X; data[j + 17] = n.Z;
+            data[j + 16] = n.X; data[j + 17] = n.Z; data[j + 18] = s.Moon;
             if (creature)
             {
                 var p = t.Origin;
@@ -289,14 +312,37 @@ public partial class SplatScene : Node3D
         data[j++] = c.R; data[j++] = c.G; data[j++] = c.B; data[j] = c.A;
     }
 
-    static MultiMeshInstance3D Draw(MultiMesh mesh) => new() {
-        Multimesh = mesh, MaterialOverride = gaussian, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+    static MultiMeshInstance3D Draw(MultiMesh mesh, uint layers) => new() {
+        Multimesh = mesh, MaterialOverride = gaussian, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off, Layers = layers
     };
+
+    /// Stamped splats that never move: their moonlight is already in them. The water's mirror is seen through ripples at
+    /// half size, so it gets its own land: a quarter of the dabs, twice as wide, none that only face the sky.
+    void Ground(Node3D parent, List<Splat> splats)
+    {
+        void Add(List<Splat> list, uint layer)
+        {
+            if (list.Count == 0) return;
+            var land = Draw(Pack(list), layer);
+            land.SetInstanceShaderParameter("land", true);
+            parent.AddChild(land);
+        }
+        Add(splats, Land);
+        if (mirror == null) return;
+        var sparse = new List<Splat>(splats.Count / 4);
+        for (int i = 0; i < splats.Count; i++)
+        {
+            var s = splats[i];
+            if ((Noise.Hash(i, 3, 7) & 3) == 0 && s.Transform.Origin.Y > waterLevel - 0.2f && !(s.Kind == Solid && s.Normal.Y > 0.8f))
+                sparse.Add(s with { Transform = new Transform3D(s.Transform.Basis.Scaled(Vector3.One * 2), s.Transform.Origin) });
+        }
+        Add(sparse, Mirrored);
+    }
 
     protected static MultiMeshInstance3D Model(string key, bool creature = false)
     {
         if (!Models.TryGetValue(key, out var mesh)) Models[key] = mesh = Pack(Catalog[key], creature, key == "wisp");
-        return Draw(mesh);
+        return Draw(mesh, Movers);
     }
 
     // A splat is its covariance, so a stamped one is stored as that covariance's lower-triangular factor: the shader
@@ -344,43 +390,84 @@ public partial class SplatScene : Node3D
             }
     }
 
-    // Shadows cast across models onto the ground (each model is already self-shadowed), and the top-down color and height map the water reflects and foams against.
-    static void BakeLight(ICollection<List<Splat>> chunks, ShaderMaterial water, Vector2 origin, int width, int depth)
+    public static readonly Vector3 Moon = new Vector3(-0.60f, 0.64f, -0.48f).Normalized();
+
+    // Moonlight on the land, cast once. Sculptures are closed, so only faces turned from the moon go into the depth map
+    // along its rays (a lit face then never shadows itself); each splat keeps how much of the moon it sees, and the map
+    // goes to the GPU for whatever moves. A second, live view of the same frame holds the depth of the movers.
+    void Moonlight(Node3D root, ICollection<List<Splat>> chunks, Aabb bounds)
+    {
+        const int size = 2048;
+        var basis = Basis.LookingAt(-Moon, Vector3.Up);
+        var center = bounds.GetCenter();
+        float span = 0;
+        for (int i = 0; i < 8; i++)
+        {
+            var corner = bounds.GetEndpoint(i) - center;
+            span = Mathf.Max(span, 2 * Mathf.Max(Mathf.Abs(corner.Dot(basis.X)), Mathf.Abs(corner.Dot(basis.Y))));
+        }
+        var eye = new Transform3D(basis, center + Moon * 32);
+        // World to map: xy + 0.5 is the texture coordinate, z the depth along the ray.
+        var toMap = new Transform3D(Basis.FromScale(new Vector3(1 / span, -1 / span, -1)), Vector3.Zero) * eye.AffineInverse();
+        var depth = new float[size * size];
+        Array.Fill(depth, 64);
+        foreach (var chunk in chunks)
+            foreach (var s in chunk)
+            {
+                if (s.Kind == Solid && s.Normal.Dot(Moon) > 0.15f) continue;
+                var m = toMap * s.Transform.Origin;
+                var b = s.Transform.Basis;
+                float r = Mathf.Clamp(1.2f * Mathf.Max(b.Row0.Length(), Mathf.Max(b.Row1.Length(), b.Row2.Length())) / span * size, 0.8f, 5);
+                float cx = (m.X + 0.5f) * size, cy = (m.Y + 0.5f) * size;
+                for (int y = Math.Max(0, (int)(cy - r)); y <= Math.Min(size - 1, (int)(cy + r)); y++)
+                    for (int x = Math.Max(0, (int)(cx - r)); x <= Math.Min(size - 1, (int)(cx + r)); x++)
+                        if ((x + 0.5f - cx) * (x + 0.5f - cx) + (y + 0.5f - cy) * (y + 0.5f - cy) <= r * r && m.Z < depth[y * size + x])
+                            depth[y * size + x] = m.Z;
+            }
+        Parallel.ForEach(chunks, chunk =>
+        {
+            for (int i = 0; i < chunk.Count; i++)
+            {
+                var s = chunk[i];
+                if (s.Kind == Glow) continue;
+                var m = toMap * (s.Transform.Origin + s.Normal * 0.05f);
+                float cx = (m.X + 0.5f) * size, cy = (m.Y + 0.5f) * size, turn = Noise.H01(i, chunk.Count, 5) * Mathf.Tau, seen = 0;
+                // Sixteen taps on a turned spiral: a penumbra a few texels wide.
+                for (int k = 0; k < 16; k++)
+                {
+                    float a = turn + k * 2.39996f, d = 3.2f * Mathf.Sqrt((k + 0.5f) / 16);
+                    int x = Math.Clamp((int)(cx + Mathf.Cos(a) * d), 0, size - 1), y = Math.Clamp((int)(cy + Mathf.Sin(a) * d), 0, size - 1);
+                    if (depth[y * size + x] > m.Z - 0.06f) seen++;
+                }
+                chunk[i] = s with { Moon = seen / 16 };
+            }
+        });
+        var bytes = new byte[depth.Length * 4];
+        Buffer.BlockCopy(depth, 0, bytes, 0, bytes.Length);
+        using var image = Image.CreateFromData(size, size, false, Image.Format.Rf, bytes);
+        var cast = View(root, new Vector2I(1024, 1024), Movers | ShadowView, Distant, out var movers);
+        cast.Transform = eye;
+        (cast.Size, cast.Near, cast.Far) = (span, 0.5f, 64);
+        gaussian.SetShaderParameter("u_shadow", toMap);
+        gaussian.SetShaderParameter("u_shadow_land", ImageTexture.CreateFromImage(image));
+        gaussian.SetShaderParameter("u_shadow_movers", movers.GetTexture());
+        gaussian.SetShaderParameter("u_moon_dir", Moon);
+    }
+
+    // Top-down height of the banks, which the water shoals and foams against.
+    static void Shore(ICollection<List<Splat>> chunks, ShaderMaterial water, Vector2 origin, int width, int depth)
     {
         const int density = 9;
         int w = width * density, h = depth * density;
-        int Cell(float x, float z) => Math.Clamp((int)((z - origin.Y) * density), 0, h - 1) * w
-            + Math.Clamp((int)((x - origin.X) * density), 0, w - 1);
-        int SunCell(Vector3 p) => Cell(p.X + 0.625f * p.Y, p.Z - 0.5625f * p.Y);
-        var sun = new float[w * h];
-        var top = new float[w * h];
-        Array.Fill(sun, -2);
-        Array.Fill(top, -2);
+        var top = new byte[w * h];
         foreach (var chunk in chunks)
             foreach (var s in chunk)
             {
                 var p = s.Transform.Origin;
-                int cell = SunCell(p);
-                sun[cell] = Mathf.Max(sun[cell], p.Y);
+                int cell = Math.Clamp((int)((p.Z - origin.Y) * density), 0, h - 1) * w + Math.Clamp((int)((p.X - origin.X) * density), 0, w - 1);
+                top[cell] = Math.Max(top[cell], (byte)Math.Clamp((int)((p.Y + 0.6f) * 42), 1, 255));
             }
-        var pixels = new byte[w * h * 4];
-        foreach (var chunk in chunks)
-            for (int i = 0; i < chunk.Count; i++)
-            {
-                var s = chunk[i];
-                var p = s.Transform.Origin;
-                int sc = SunCell(p);
-                float occlusion = s.Kind == Glow || p.Y > 0.35f ? 0 : Mathf.SmoothStep(0.12f, 0.50f, sun[sc] - p.Y);
-                chunk[i] = s = s with { Light = s.Light * (1 - 0.5f * occlusion) };
-                int cell = Cell(p.X, p.Z);
-                if (top[cell] >= p.Y) continue;
-                top[cell] = p.Y;
-                var rgb = Resolve(s);
-                int j = cell * 4;
-                pixels[j] = (byte)rgb.R8; pixels[j + 1] = (byte)rgb.G8; pixels[j + 2] = (byte)rgb.B8;
-                pixels[j + 3] = (byte)Math.Clamp((int)((p.Y + 0.6f) * 42), 1, 255);
-            }
-        using var image = Image.CreateFromData(w, h, false, Image.Format.Rgba8, pixels);
+        using var image = Image.CreateFromData(w, h, false, Image.Format.R8, top);
         water.SetShaderParameter("land", ImageTexture.CreateFromImage(image));
         water.SetShaderParameter("land_bounds", new Vector4(origin.X, origin.Y, width, depth));
     }
@@ -394,11 +481,11 @@ public partial class SplatScene : Node3D
 
     static Camera3D Camera(Node3D root, Vector3 at, Vector3 eye, float height, bool horizontal = false)
     {
-        var cam = new Camera3D { Projection = Camera3D.ProjectionType.Orthogonal, Size = height, Near = 0.05f, Far = 85, Current = true, Environment = Night };
+        var cam = new Camera3D { Projection = Camera3D.ProjectionType.Orthogonal, Size = height, Near = 0.05f, Far = 85, Current = true, Environment = Night, CullMask = Land | Movers | Effect | Screen };
         if (horizontal) cam.KeepAspect = Camera3D.KeepAspectEnum.Width;
         // Fullscreen 3D pixel-art ink outline + contact AO post-process quad mounted directly to the camera.
         cam.AddChild(new MeshInstance3D {
-            Mesh = PostQuad, MaterialOverride = inkPost, ExtraCullMargin = 16384f,
+            Mesh = PostQuad, MaterialOverride = inkPost, ExtraCullMargin = 16384f, Layers = Screen,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
         });
         root.AddChild(cam);
@@ -414,17 +501,36 @@ public partial class SplatScene : Node3D
         material.SetShaderParameter("island", island);
         if (cold)
         {
-            material.SetShaderParameter("deep", new Color("040914"));
-            material.SetShaderParameter("shoal", new Color("102846"));
+            material.SetShaderParameter("deep", new Color("030712"));
+            material.SetShaderParameter("shoal", new Color("0a1c36"));
             material.SetShaderParameter("sheen", new Color("478cb5"));
-            material.SetShaderParameter("shallows", new Color("143c66"));
+            material.SetShaderParameter("shallows", new Color("103256"));
         }
         root.AddChild(new MeshInstance3D {
-            Mesh = new PlaneMesh { Size = size }, MaterialOverride = material, Position = at,
+            Mesh = new PlaneMesh { Size = size }, MaterialOverride = material, Position = at, Layers = Screen,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
         });
         waterMat = material;
+        waterLevel = at.Y;
+        mirror = View(root, new Vector2I(2, 2), Mirrored | Movers | Effect | MirrorView, Plain, out mirrorView);
+        material.SetShaderParameter("mirror", mirrorView.GetTexture());
+        material.SetShaderParameter("u_moon_dir", Moon);
+        gaussian.SetShaderParameter("u_water", at.Y);
         return material;
+    }
+
+    // The mirror camera is the main one reflected in the water plane and turned upside down (so it stays right-handed);
+    // the water reads its picture flipped back.
+    void Reflect()
+    {
+        if (mirror == null || !IsInstanceValid(mirror)) return;
+        var size = (Vector2I)(GetViewport().GetVisibleRect().Size / 2).Max(Vector2.One * 2);
+        if (mirrorView!.Size != size) mirrorView.Size = size;
+        var t = camera.GlobalTransform;
+        static Vector3 Flip(Vector3 v) => new(v.X, -v.Y, v.Z);
+        mirror.Transform = new Transform3D(new Basis(Flip(t.Basis.X), -Flip(t.Basis.Y), Flip(t.Basis.Z)), t.Origin with { Y = 2 * waterLevel - t.Origin.Y });
+        (mirror.Projection, mirror.Size, mirror.Fov, mirror.Near, mirror.Far, mirror.KeepAspect, mirror.HOffset, mirror.VOffset) =
+            (camera.Projection, camera.Size, camera.Fov, camera.Near, camera.Far, camera.KeepAspect, camera.HOffset, -camera.VOffset);
     }
 
     static Vector4 island;
@@ -506,12 +612,13 @@ public partial class SplatScene : Node3D
         float k = 1f - Mathf.Exp(-18f * dt);
         bool moved = Mathf.Abs(targetYaw - yaw) > 1e-4f || Mathf.Abs(targetPitch - pitch) > 1e-4f
             || Mathf.Abs(targetZoom - zoom) > 1e-4f || focus.DistanceSquaredTo(targetFocus) > 1e-6f;
-        if (!moved) return;
+        if (!moved) { Reflect(); return; }
         yaw = Mathf.Lerp(yaw, targetYaw, k);
         pitch = Mathf.Lerp(pitch, targetPitch, k);
         zoom = Mathf.Lerp(zoom, targetZoom, k);
         focus = focus.Lerp(targetFocus, k);
         FrameCamera();
+        Reflect();
     }
 
     public void FrameCamera()
@@ -691,9 +798,27 @@ public partial class SplatScene : Node3D
                 if (!Enumerable.Range(x - 1, 3).Any(i => Enumerable.Range(0, 2).Any(y => Road(i, y) || At(i, y) == 'o')))
                     Stamp(Chunk(x, 1), x == 7 ? "standard" : "abbey", Center(x, 1) with { Y = -0.07f }, x == 7 ? 1.15f : 0.82f, 0, 0.87f);
         Lamps(chunks.Values, lamps);
-        BakeLight(chunks.Values, water, new Vector2(-3, -3), lv.W + 6, lv.H + 6);
-        foreach (var chunk in chunks.Values)
-            if (chunk.Count > 0) stage.AddChild(Draw(Pack(chunk)));
+        // Water throws its light back up under banks, arches and overhangs.
+        Parallel.ForEach(chunks.Values, chunk =>
+        {
+            for (int i = 0; i < chunk.Count; i++)
+            {
+                var s = chunk[i];
+                var p = s.Transform.Origin;
+                float lift = 1 - (p.Y - waterLevel) / 1.4f, near = 9;
+                if (s.Kind == Glow || lift <= 0) continue;
+                int tx = Mathf.FloorToInt(p.X), tz = Mathf.FloorToInt(p.Z);
+                for (int z = tz - 2; z <= tz + 2; z++)
+                    for (int x = tx - 2; x <= tx + 2; x++)
+                        if (At(x, z) == 'w')
+                            near = Mathf.Min(near, new Vector2(p.X - Mathf.Clamp(p.X, x, x + 1), p.Z - Mathf.Clamp(p.Z, z, z + 1)).LengthSquared());
+                float reach = 1 - Mathf.Sqrt(near) / 1.5f;
+                if (reach > 0) chunk[i] = s with { Bounce = reach * reach * Mathf.Min(1, lift) * (0.25f + 0.75f * Mathf.Clamp(0.7f - s.Normal.Y, 0, 1)) };
+            }
+        });
+        Moonlight(stage, chunks.Values, new Aabb(new Vector3(-3, -1.2f, -3), new Vector3(lv.W + 6, 6.5f, lv.H + 6)));
+        Shore(chunks.Values, water, new Vector2(-3, -3), lv.W + 6, lv.H + 6);
+        foreach (var chunk in chunks.Values) Ground(stage, chunk);
     }
 
     float titleClock;
@@ -716,7 +841,8 @@ public partial class SplatScene : Node3D
             for (int x = -(int)(width / 2) - 1; x <= width / 2; x++)
                 for (int z = -1; z <= 1; z++)
                     Stamp(ink, "road" + Math.Abs(x * 3 + z) % 5, Center(x, z), 1);
-            root.AddChild(Draw(Pack(ink)));
+            root.Moonlight(root, [ink], new Aabb(new Vector3(-width / 2 - 2, -0.5f, -3), new Vector3(width + 4, 5, 6)));
+            root.Ground(root, ink);
             for (int i = 0; i < keys.Length; i++)
             {
                 var at = new Vector3((i - (keys.Length - 1) * 0.5f) * 1.6f, 0, 0);
@@ -776,8 +902,9 @@ public partial class SplatScene : Node3D
             }
             for (int i = 0; i < 6; i++)
                 Stamp(ink, "road" + (i % 3), new Vector3(-0.7f - 0.23f * i, -0.08f - 0.036f * i, 1.8f + 0.42f * i), 1, 0.04f * i, 0.68f);
-            BakeLight([ink], water, new Vector2(-9, -9), 18, 18);
-            root.AddChild(Draw(Pack(ink)));
+            root.Moonlight(root, [ink], new Aabb(new Vector3(-9, -1, -9), new Vector3(18, 9, 18)));
+            Shore([ink], water, new Vector2(-9, -9), 18, 18);
+            root.Ground(root, ink);
 
             root.Effects(root, new Aabb(new Vector3(-10, -2, -10), new Vector3(20, 12, 20)));
         };
@@ -813,8 +940,6 @@ public partial class SplatScene : Node3D
         FlushLights();
         FlushEffects();
     }
-
-    static readonly Vector3 Moon = new Vector3(-0.48f, 0.77f, 0.42f).Normalized();
 
     // Moonlight falling in a slow-breathing shaft onto g, dust drifting down it, a pale pool where it lands.
     protected void Shaft(Vector3 g, float width, float time, int seed)
@@ -984,6 +1109,7 @@ public partial class SplatScene : Node3D
     {
         camera.HOffset = shake.X;
         camera.VOffset = shake.Y;
+        Reflect();
         frame++;
         if (world != null)
             foreach (var e in world.Enemies)

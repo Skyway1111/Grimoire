@@ -2,103 +2,115 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, fog_disabled;
 #include "res://splats/project.gdshaderinc"
 
-uniform vec4 deep : source_color = vec4(0.014, 0.025, 0.058, 1.0);
-uniform vec4 shoal : source_color = vec4(0.036, 0.145, 0.185, 1.0);
+// Dark marsh water. It mirrors the world (a second view of the scene, reflected in this plane) through layered
+// ripples, more at grazing angles and less looking straight down into the depths; lights glitter on the wave
+// crests, and rings spread from whatever strikes it and from the rain.
+uniform vec4 deep : source_color = vec4(0.006, 0.012, 0.032, 1.0);
+uniform vec4 shoal : source_color = vec4(0.014, 0.060, 0.085, 1.0);
 uniform vec4 sheen : source_color = vec4(0.24, 0.56, 0.62, 1.0);
-uniform vec4 shallows : source_color = vec4(0.03, 0.30, 0.33, 1.0);
-uniform sampler2D land : source_color, filter_linear, repeat_disable;
+uniform vec4 shallows : source_color = vec4(0.02, 0.20, 0.23, 1.0);
+uniform sampler2D mirror : filter_linear, repeat_disable; // drawn upside down
+uniform sampler2D land : filter_linear, repeat_disable;   // height of the banks
 uniform vec4 land_bounds;
 uniform vec2 focal = vec2(11.0, 7.0);
 uniform vec4 island = vec4(11.0, 6.5, 0.09, 0.15); // xz center, 1 / radii: the marsh sinks into the void beyond
+uniform vec3 u_moon_dir = vec3(-0.6, 0.64, -0.48);
 
-// Dynamic spell & portal lights shimmer across the dark marsh ripples!
 uniform vec4 u_light_pos[16];
 uniform vec4 u_light_col[16];
 uniform int u_light_count = 0;
+uniform vec4 u_ripples[24]; // xz, time it struck, strength
+uniform float u_now = 0.0;
 
-varying vec2 p;
-varying float wy;
+varying vec3 at;
 
-float hash(vec2 at) {
-	return fract(sin(dot(at, vec2(52.839, 161.39))) * 41817.419);
+float hash(vec2 p) {
+	return fract(sin(dot(p, vec2(52.839, 161.39))) * 41817.419);
 }
 
-float noise(vec2 at) {
-	vec2 i = floor(at);
-	vec2 f = fract(at);
-	vec2 u = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x),
-		mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
+float noise(vec2 p) {
+	vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
+}
+
+// Slope of one ring: a short wave packet riding outward from where and when the water was struck.
+vec2 ring(vec2 p, vec2 center, float age, float strength) {
+	vec2 d = p - center;
+	float far = length(d), x = far - age * 1.25;
+	float packet = exp(-x * x * 7.0) * strength * exp(-age * 0.9) / (1.0 + far * 0.8);
+	return d / max(far, 1e-3) * (cos(x * 15.0) * packet);
 }
 
 void vertex() {
-	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	p = wp.xz;
-	wy = wp.y;
+	at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
 void fragment() {
-	vec2 pixel = floor(p * 64.0) / 64.0;
-	float time = TIME * 0.30;
+	vec2 p = at.xz;
+	float time = TIME;
+	vec3 eye = PROJECTION_MATRIX[3][3] == 0.0 ? normalize(INV_VIEW_MATRIX[3].xyz - at) : INV_VIEW_MATRIX[2].xyz;
+
+	// Slope: slow swell, crossed chop bent by drifting noise, then rings.
+	float bend = noise(p * vec2(1.4, 1.1) + time * 0.07), bend2 = noise(p * vec2(2.6, 1.9) - vec2(time * 0.055, -time * 0.065));
+	vec2 slope = vec2(0.0);
+	for (int i = 0; i < 5; i++) {
+		float a = float(i) * 2.1 + 0.4, f = 1.6 * exp2(float(i) * 0.72);
+		vec2 dir = vec2(cos(a), sin(a));
+		slope += dir * (cos(dot(p, dir) * f + time * (0.55 + 0.22 * float(i)) + bend * 7.0 + bend2 * 4.0 * float(i & 1)) * 0.055 / (1.0 + 0.35 * float(i)));
+	}
+	for (int i = 0; i < 24; i++) {
+		float age = u_now - u_ripples[i].z;
+		if (u_ripples[i].w > 0.0 && age < 6.0) slope += ring(p, u_ripples[i].xy, age, u_ripples[i].w);
+	}
+	// Rain: each cell of the marsh is struck now and then.
+	vec2 cell = floor(p * 0.6);
+	for (int i = 0; i < 4; i++) {
+		vec2 c = cell + vec2(float(i & 1), float(i >> 1)) - step(fract(p * 0.6), vec2(0.5));
+		float beat = 3.5 + 4.0 * hash(c + 7.7), phase = time / beat + hash(c);
+		vec2 drop = (c + 0.2 + 0.6 * vec2(hash(c + floor(phase)), hash(c - floor(phase)))) / 0.6;
+		slope += ring(p, drop, fract(phase) * beat, 0.3);
+	}
+	vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
+	float facing = clamp(dot(n, eye), 0.0, 1.0);
+	float fresnel = 0.10 + 0.90 * pow(1.0 - facing, 2.6);
+
+	// Body: abyss, paler over the shoal the island stands on, shallows banding out from the banks.
 	float pool = exp(-dot((p - focal) * vec2(0.085, 0.145), (p - focal) * vec2(0.085, 0.145)));
-	float n = noise(p * vec2(0.55, 0.8) + time * 0.28);
-	float mist = noise(p * 0.36 + vec2(-time * 0.35, time * 0.22)) * noise(p * 0.19);
-	float bend = noise(pixel * vec2(1.4, 1.1) + time * 0.24);
-	float bend2 = noise(pixel * vec2(2.6, 1.9) - vec2(time * 0.18, -time * 0.22));
-	float ripple = sin(pixel.y * 16.0 + pixel.x * 4.5 + bend * 9.5 + bend2 * 4.0 - time * 3.1) * 0.65
-		+ sin(pixel.x * 11.0 - pixel.y * 8.0 + bend2 * 7.0 + time * 2.2) * 0.35;
-	float crest = smoothstep(0.72, 0.98, ripple) * smoothstep(0.32, 0.78, bend) * (0.14 + 0.86 * pool);
-
-	// Quantized pixel-art depth bands (Animal Well / Sunken Causeway look)
-	float bands = clamp(0.08 + 0.44 * pool + 0.34 * n + 0.22 * mist, 0.0, 1.0);
-	vec3 color = mix(deep.rgb, shoal.rgb, floor(bands * 12.0) / 12.0);
-
-	// Shallows banding out from the banks, then a broken foam line where stone meets water.
+	vec3 body = mix(deep.rgb, shoal.rgb, clamp(0.06 + 0.5 * pool + 0.22 * noise(p * vec2(0.55, 0.8) + time * 0.08), 0.0, 1.0));
+	float foam = 0.0;
 	vec2 shore_uv = (p - land_bounds.xy) / land_bounds.zw;
 	if (all(greaterThanEqual(shore_uv, vec2(0.0))) && all(lessThanEqual(shore_uv, vec2(1.0)))) {
-		float h0 = texture(land, shore_uv).a;
-		float reach[3] = float[3](0.0, 0.0, 0.0);
+		float reach = 0.0;
 		for (int i = 0; i < 8; i++) {
-			vec2 dir8 = vec2(cos(float(i) * 0.7854), sin(float(i) * 0.7854));
+			vec2 dir = vec2(cos(float(i) * 0.7854), sin(float(i) * 0.7854));
 			for (int k = 0; k < 3; k++)
-				reach[k] = max(reach[k], texture(land, shore_uv + dir8 * (0.26 + 0.52 * float(k) + 0.1 * bend) / land_bounds.zw).a);
+				reach += step(0.12, texture(land, shore_uv + dir * (0.24 + 0.5 * float(k) + 0.1 * bend) / land_bounds.zw).r) * (1.0 - 0.3 * float(k));
 		}
-		float wet = 1.0 - smoothstep(0.04, 0.15, h0);
-		float shallow = (step(0.12, reach[0]) + step(0.12, reach[1]) + step(0.12, reach[2])) / 3.0;
-		color = mix(color, shallows.rgb, shallow * shallow * 0.8 * wet);
-		float foam_wave = step(0.45, sin(bend * 9.0 + bend2 * 5.0 + time * 4.5) * 0.5 + 0.5);
-		color = mix(color, sheen.rgb * 1.25, step(0.12, reach[0]) * wet * (0.35 + 0.5 * foam_wave));
+		float wet = 1.0 - smoothstep(0.04, 0.15, texture(land, shore_uv).r);
+		reach = clamp(reach / 9.0, 0.0, 1.0);
+		body = mix(body, shallows.rgb, reach * reach * 0.85 * wet);
+		foam = smoothstep(0.45, 0.75, reach) * wet * smoothstep(0.35, 0.6, sin(bend * 9.0 + bend2 * 5.0 + time * 1.3) * 0.5 + 0.5);
 	}
 
-	// Planar raymarched reflection of the sanctuary towers, arches, trees & statue
-	vec3 eye = INV_VIEW_MATRIX[2].xyz;
-	vec2 dir = -eye.xz / max(0.14, eye.y);
-	vec2 start = p + vec2(bend - 0.5, ripple) * vec2(0.14, 0.055);
-	for (int i = 1; i <= 10; i++) {
-		float height = float(i) * 0.44;
-		vec2 uv = (start + dir * height - land_bounds.xy) / land_bounds.zw;
-		if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) continue;
-		vec4 stone = texture(land, uv);
-		if (stone.a * (255.0 / 42.0) - 0.6 > wy + height) {
-			color = mix(color, stone.rgb * vec3(0.22, 0.36, 0.52), 0.46 - 0.026 * float(i));
-			break;
-		}
-	}
+	// The mirrored world, pushed about by the slope; where it shows nothing, the night sky.
+	vec2 push = (mat3(VIEW_MATRIX) * vec3(slope.x, 0.0, slope.y)).xy * vec2(0.5, -0.5) * abs(PROJECTION_MATRIX[1][1]) * 2.2;
+	vec3 seen = texture(mirror, vec2(SCREEN_UV.x, 1.0 - SCREEN_UV.y) + push).rgb;
+	vec3 up = reflect(-eye, n);
+	vec3 sky = mix(vec3(0.030, 0.075, 0.105), vec3(0.008, 0.014, 0.036), clamp(up.y * 1.4, 0.0, 1.0));
+	vec3 color = body * (1.0 - fresnel) + (seen * 0.85 + sky * (1.0 - smoothstep(0.0, 0.05, max(seen.r, max(seen.g, seen.b))))) * fresnel;
 
-	// Tight shimmering specular reflections on wave crests from spells, glowing tower crests & portals
-	vec3 shimmer = vec3(0.0);
-	float glisten = 0.07 + 0.93 * pow(smoothstep(0.35, 0.95, ripple), 2.2);
-	for (int i = 0; i < 16; i++) {
-		if (i >= u_light_count) break;
-		vec3 d = vec3(p.x, wy, p.y) - u_light_pos[i].xyz;
-		float rn = length(d) * u_light_pos[i].w * 1.15;
-		if (rn < 1.0) {
-			float a = (1.0 - rn);
-			float fall = a * a * a;
-			shimmer += u_light_col[i].rgb * (fall * u_light_col[i].a * glisten * 0.42);
+	// Glitter: the moon's path, and every light near enough, caught on facets of the chop.
+	color += vec3(0.55, 0.72, 1.0) * pow(max(dot(n, normalize(u_moon_dir + eye)), 0.0), 420.0) * 1.6;
+	for (int i = 0; i < u_light_count; i++) {
+		vec3 d = u_light_pos[i].xyz - at;
+		float far = length(d), r = far * u_light_pos[i].w * 0.8;
+		if (r < 1.0) {
+			float fall = (1.0 - r) * (1.0 - r) * u_light_col[i].a;
+			color += u_light_col[i].rgb * fall * (0.05 + 2.4 * pow(max(dot(n, normalize(d / far + eye)), 0.0), 90.0));
 		}
 	}
+	color = mix(color, sheen.rgb, foam * 0.55);
 
 	float void_ = smoothstep(1.0, 1.7, length((p - island.xy) * island.zw));
-	ALBEDO = stow((mix(color, sheen.rgb, crest * 0.48) + shimmer) * (1.0 - void_), SOFT);
+	ALBEDO = stow(color * (1.0 - void_), SOFT);
 }

@@ -64,7 +64,8 @@ public partial class Main : Node
     float autoWait;
     // --shot <file.png> <seconds>: print frame and 3D GPU time over the last second, save the window, quit.
     string? shot;
-    float shotAt, gpu, wall;
+    float shotAt, wall;
+    float[] gpu = [];
     int samples;
     Rid[] views = [];
     void Shot(float dt)
@@ -74,11 +75,16 @@ public partial class Main : Node
             DisplayServer.WindowSetVsyncMode(DisplayServer.VSyncMode.Disabled);
             views = FindChildren("*", nameof(SubViewport), true, false).Select(v => ((SubViewport)v).GetViewportRid()).ToArray();
             foreach (var rid in views) RenderingServer.ViewportSetMeasureRenderTime(rid, true);
+            gpu = new float[views.Length];
         }
-        if (shotAt < 1) { gpu += views.Sum(r => (float)RenderingServer.ViewportGetMeasuredRenderTimeGpu(r)); wall += dt * 1000; samples++; }
+        if (shotAt < 1)
+        {
+            for (int i = 0; i < views.Length; i++) gpu[i] += (float)RenderingServer.ViewportGetMeasuredRenderTimeGpu(views[i]);
+            wall += dt * 1000; samples++;
+        }
         if ((shotAt -= dt) > 0) return;
         int n = Mathf.Max(samples, 1);
-        GD.Print($"shot: frame {wall / n:F2} ms, 3D gpu {gpu / n:F2} ms, {RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.TotalPrimitivesInFrame):N0} prims, {RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.TotalDrawCallsInFrame)} draws");
+        GD.Print($"shot: frame {wall / n:F2} ms, 3D gpu {gpu.Sum() / n:F2} ms ({string.Join(" + ", gpu.Select(g => (g / n).ToString("F2")))}), {RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.TotalPrimitivesInFrame):N0} prims, {RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.TotalDrawCallsInFrame)} draws");
         GetViewport().GetTexture().GetImage().SavePng(shot);
         GetTree().Quit();
         shot = null;

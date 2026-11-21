@@ -18,13 +18,19 @@ uniform float u_moon = 0.26;    // ramp a surface facing the moon gains
 uniform float u_grain = 0.5;    // ramp stops of per-splat variation
 uniform vec3 u_lamp = vec3(1.0, 0.52, 0.18);
 uniform vec3 u_bounce = vec3(0.25, 0.85, 1.0);
+uniform vec3 u_moon_dir = vec3(-0.6, 0.64, -0.48);
+uniform mat4 u_shadow; // world to the moon's map: xy + 0.5 is the texture coordinate, z the depth along its rays
+uniform sampler2D u_shadow_land : filter_nearest, repeat_disable;   // depth of the land, cast once
+uniform sampler2D u_shadow_movers : filter_nearest, repeat_disable; // depth of whatever moves, this frame: (floor, fract) of 4 x depth
+uniform float u_water = -0.47; // the mirror view shows only what stands above this height
 
 instance uniform vec4 tint : source_color = vec4(1.0);
 instance uniform vec4 rim = vec4(0.0); // light caught on the silhouette: rgb, strength
 instance uniform vec4 gait = vec4(0.0); // stride on xz, lift on y; w marks a flier (it only beats)
+instance uniform bool land = false; // stamped ground: CUSTOM.z is its baked moonlight
 
 const int SOLID = 0, FOLIAGE = 1, LOOSE = 2, GLOW = 3, FX = 4, SMOKE = 5, FLAT = 6;
-const vec3 MOON = vec3(-0.5108, 0.8195, 0.2586);
+const uint SHADOW_VIEW = 262144u, MIRROR_VIEW = 524288u;
 const vec3 MOONLIGHT = vec3(0.62, 0.78, 1.0);
 const float EDGE = 3.0; // kernel radius squared where a dab ends
 
@@ -32,6 +38,7 @@ varying vec2 kernel;
 varying flat vec3 dab;   // the splat's color
 varying flat vec2 soft;  // coverage (0 = solid dab), falloff toward the rim
 varying flat uint code;  // what the resolve pass reads back: surface normal, or SOFT for no contour
+varying float height;    // world height, for the mirror view's cut at the water
 
 // Ramp row at position t (0..1), blended between neighbouring stops.
 vec3 ramp(int row, float t) {
@@ -55,8 +62,27 @@ float shine(vec3 n, vec3 grain, vec3 h, float gloss, float aniso) {
 	return pow(mix(max(dot(n, h), 0.0), sqrt(max(1.0 - gh * gh, 0.0)), aniso), gloss) * (gloss + 6.0) * 0.03;
 }
 
+// How much of the moon reaches a point that moves: the land's cast shadow, softened over four taps, and the movers'.
+float moonlit(vec3 world, vec3 n, float seed) {
+	vec3 at = (u_shadow * vec4(world + n * 0.05, 1.0)).xyz;
+	vec2 uv = at.xy + 0.5;
+	float seen = 0.0, turn = seed * 6.2832;
+	for (int i = 0; i < 4; i++) {
+		float a = turn + float(i) * 1.5708;
+		seen += step(at.z - 0.06, textureLod(u_shadow_land, uv + vec2(cos(a), sin(a)) * (0.0012 * (0.4 + 0.6 * fract(seed * 7.0 + float(i) * 0.37))), 0.0).r);
+	}
+	return seen * 0.25;
+}
+
+float clear_of_movers(vec3 world, vec3 n) {
+	vec3 at = (u_shadow * vec4(world + n * 0.05, 1.0)).xyz;
+	vec2 packed = textureLod(u_shadow_movers, at.xy + 0.5, 0.0).rg;
+	return step(at.z - 0.08, (floor(packed.r * 256.0 + 0.5) + packed.g) * 0.25);
+}
+
 void vertex() {
 	kernel = VERTEX.xy * 3.6;
+	bool shadow_view = (CAMERA_VISIBLE_LAYERS & SHADOW_VIEW) != 0u, mirror_view = (CAMERA_VISIBLE_LAYERS & MIRROR_VIEW) != 0u;
 	int packed = int(COLOR.r + 0.5), row = packed & 255, kind = packed >> 8;
 	vec3 world = MODEL_MATRIX[3].xyz;
 	vec3 eye = PROJECTION_MATRIX[3][3] == 0.0 ? normalize(INV_VIEW_MATRIX[3].xyz - world) : INV_VIEW_MATRIX[2].xyz;
@@ -70,9 +96,18 @@ void vertex() {
 	float pixels;
 	vec3 vpos = project_splat(MODELVIEW_MATRIX, PROJECTION_MATRIX, VIEWPORT_SIZE, kernel, 0.75, silhouette, pixels);
 	vec4 clip = PROJECTION_MATRIX * vec4(MODELVIEW_MATRIX[3].xyz, 1.0);
-	// Sculptures are closed, so a dab facing away is hidden behind one that faces us.
-	if (pixels < 0.12 || (kind == SOLID && facing < -0.3) || any(greaterThan(abs(clip.xy / max(abs(clip.w), 1e-5)), vec2(1.16)))) {
+	height = (INV_VIEW_MATRIX * vec4(vpos, 1.0)).y;
+	// Sculptures are closed, so a dab facing away is hidden behind one that faces us. The moon's view keeps exactly
+	// those, which is what lets a lit face never shadow itself.
+	bool hidden = shadow_view ? kind >= FX || (kind == SOLID && facing > 0.15) : kind == SOLID && facing < -0.3;
+	if (pixels < 0.12 || hidden || (mirror_view && world.y < u_water - 0.3)
+			|| any(greaterThan(abs(clip.xy / max(abs(clip.w), 1e-5)), vec2(1.16)))) {
 		VERTEX = vec3(0.0, 0.0, 100.0);
+		dab = vec3(0.0);
+		soft = vec2(0.0);
+		code = 0u;
+	} else if (shadow_view) {
+		VERTEX = vpos;
 		dab = vec3(0.0);
 		soft = vec2(0.0);
 		code = 0u;
@@ -113,7 +148,7 @@ void vertex() {
 			vec3 hue = grey ? c : tint.rgb * v;
 			dab = emit(hue, (0.35 + 2.6 * v * v) * pulse);
 			// Glass and gems: a facet that mirrors the moon flashes, the rim drinks the sky.
-			glint = (hue / max(peak(hue), 1e-4) + 0.5) * fa.x * (shine(ns, across, normalize(MOON + eye), gloss, 0.0) * 0.6 + fa.a * fresnel * 0.35);
+			glint = (hue / max(peak(hue), 1e-4) + 0.5) * fa.x * (shine(ns, across, normalize(u_moon_dir + eye), gloss, 0.0) * 0.6 + fa.a * fresnel * 0.35);
 			dab += glint;
 		} else {
 			int lg = int(COLOR.g + 0.5);
@@ -123,9 +158,10 @@ void vertex() {
 			float wrap = 0.12 + 0.6 * fb.y;
 
 			// Sky and moon.
-			float nl = dot(n, MOON), moon = clamp((nl + wrap) / (1.0 + wrap), 0.0, 1.0) * reach * u_moon;
+			float nl = dot(n, u_moon_dir), moon = clamp((nl + wrap) / (1.0 + wrap), 0.0, 1.0) * reach * u_moon;
+			if (moon > 0.0) moon *= (land ? INSTANCE_CUSTOM.z : moonlit(world, n, seed)) * clear_of_movers(world, n);
 			float t = (float(lg & 127) / 127.0 * u_ambient + moon) * (1.0 - dark);
-			glint += MOONLIGHT * shine(ns, across, normalize(MOON + eye), gloss, fa.z) * step(0.0, nl) * reach * u_moon * 1.6;
+			glint += MOONLIGHT * shine(ns, across, normalize(u_moon_dir + eye), gloss, fa.z) * step(0.0, nl) * moon * 1.6;
 
 			// Baked lantern and water bounce, then whatever is casting right now.
 			float lamp = COLOR.b * (0.9 + 0.1 * sin(TIME * 9.0 + world.x * 4.0 + world.z * 3.0));
@@ -165,5 +201,11 @@ void fragment() {
 	if (d2 > EDGE) discard;
 	// A thinned particle dissolves grain by grain from its rim inward.
 	if (soft.x > 0.0 && ign(FRAGCOORD.xy) >= soft.x * clamp(2.0 - d2 * 0.66, 0.0, 1.0)) discard;
-	ALBEDO = stow(dab * (1.0 - soft.y * d2), code);
+	if ((CAMERA_VISIBLE_LAYERS & SHADOW_VIEW) != 0u) {
+		float depth = -VERTEX.z * 4.0;
+		ALBEDO = vec3(floor(depth) / 256.0, fract(depth), 0.0);
+	} else {
+		if ((CAMERA_VISIBLE_LAYERS & MIRROR_VIEW) != 0u && height < u_water) discard;
+		ALBEDO = stow(dab * (1.0 - soft.y * d2), code);
+	}
 }
