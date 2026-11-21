@@ -48,7 +48,7 @@ const trim = (L, hd, r = 0.012, m = gilded) => { for (const z of [hd, -hd]) line
 // Faceted crystal (square bipyramid) from a to b, widest (w in-plane, d in depth) at `belly`.
 const crystal = (a, b, w, d, belly, m) => {
   a = at([a])[0]; b = at([b])[0];
-  const ax = b.map((v, i) => v - a[i]), L = Math.hypot(...ax), u = ax.map(v => v / L), l = Math.hypot(u[0], u[1]) || 1;
+  const ax = b.map((v, i) => v - a[i]), L = Math.hypot(...ax), u = ax.map(v => v / L), l = Math.hypot(u[0], u[1]);
   const p = l > 0.3 ? [u[1] / l, -u[0] / l, 0] : [1, 0, 0], q = [u[1] * p[2] - u[2] * p[1], u[2] * p[0] - u[0] * p[2], u[0] * p[1] - u[1] * p[0]];
   const c = a.map((v, i) => v + ax[i] * belly), sides = [p.map(v => v * w), p.map(v => -v * w), q.map(v => v * d), q.map(v => -v * d)];
   const planes = [];

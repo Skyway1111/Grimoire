@@ -10,7 +10,7 @@ public partial class WorldView : SplatScene
     public World? World;
     public float Alpha, Speed = 1, GameClock;
     public int Hover = -1, Selected = -1;
-    public School? Brush;
+    public Spell? Brush;
     public readonly List<(Reaction R, Vector3 At, float Born)> Callouts = [];
 
     readonly record struct Cast(Fx Fx, Vector3 From, Vector3 To, float Born, float Life, int Seed, float Range);
@@ -106,7 +106,7 @@ public partial class WorldView : SplatScene
     static readonly Ramp[] SupportRamp = [Ramp.Time, Ramp.Blood, Ramp.Frost, Ramp.Blight, Ramp.Force, Ramp.Astral];
     protected override void PedestalChanged(int tile, Socket? socket)
     {
-        if (primed && World == null) dust.Add((Tile(tile), socket != null ? (Ramp)(int)socket.Carrier : Ramp.Link, clock));
+        if (primed && World == null) dust.Add((Tile(tile), socket != null ? (Ramp)(int)socket.School : Ramp.Link, clock));
     }
     static Vector3 Radial(float a) => new(Mathf.Cos(a), 0, Mathf.Sin(a));
     static Vector3 Up(float h) => Vector3.Up * h;
@@ -129,7 +129,7 @@ public partial class WorldView : SplatScene
             float life = 0.32f;
             switch (f.Kind)
             {
-                case FxKind.Lob or FxKind.Vial:
+                case FxKind.Lob:
                     to = Tile(level.TileAt(f.X1, f.Y1)) + Up(0.12f);
                     life = Content.LobTicks / (float)Content.Tps; break;
                 case FxKind.Well or FxKind.Sigil: to = end + Up(0.16f); break;
@@ -171,7 +171,8 @@ public partial class WorldView : SplatScene
             FxKind.Death => "death", FxKind.Leak => "leak", FxKind.Ward => "ward", FxKind.Mire => "vial_land",
             FxKind.Splash => "splash", FxKind.Collapse => "well_collapse", FxKind.Pulse => "sigil",
             FxKind.Bolt when tower => "cast_storm", FxKind.Cone => "cast_flame", FxKind.Nova => "cast_frost",
-            FxKind.Lob => "cast_tide", FxKind.Vial => "cast_blight", FxKind.Spike => "cast_iron",
+            FxKind.Lob => "cast_tide", FxKind.Spike => "cast_iron",
+            FxKind.Cast when tower => $"cast_{((Spell)f.Arg).SchoolOf().ToString().ToLowerInvariant()}",
             FxKind.Well => "cast_force", FxKind.Sigil => "cast_time", FxKind.Tether when tower => "cast_link",
             FxKind.Beam when tower && clock - lastBeam > 0.25f => "cast_astral", _ => null };
         if (sound == "cast_astral") lastBeam = clock;
@@ -315,24 +316,24 @@ public partial class WorldView : SplatScene
             var p = Tile(t);
             if (board.Pedestals.TryGetValue(t, out var s))
             {
-                var c = SchoolLight(s.Carrier);
+                var c = SchoolLight(s.School);
                 // The ring the plinth stands in is the infusion's color (the carrier's when pure).
-                Ring(p + Up(0.115f), 0.47f, 0.011f, I(s.Infusion ?? s.Carrier, 0.74f), 40);
-                AddLight(p + Up(1.44f), 4.2f, c, s.Resonant ? 1.05f : 0.78f, 3.0f, 0.95f);
+                Ring(p + Up(0.115f), 0.47f, 0.011f, I((s.Infusion ?? s.Carrier).SchoolOf(), 0.74f), 40);
+                AddLight(p + Up(1.44f), 4.2f, c, s.Mastery ? 1.05f : 0.78f, 3.0f, 0.95f);
                 // Motes shed by the crest drift up and gutter out.
-                for (int i = 0; i < (s.Resonant ? 9 : 5); i++)
+                for (int i = 0; i < (s.Mastery ? 9 : 5); i++)
                 {
                     float k = Mathf.PosMod(clock * 0.42f + i * 0.618f + t * 0.37f, 1);
                     var q = p + Up(1.25f + 0.85f * k) + Radial(i * 2.4f + t + clock * 0.6f) * (0.30f - 0.12f * k);
-                    ink.Dot(q, 0.016f * (1 - k) + 0.005f, I(s.Carrier, 0.95f - 0.5f * k, 2 * Mathf.Sin(k * Mathf.Pi)));
+                    ink.Dot(q, 0.016f * (1 - k) + 0.005f, I(s.School, 0.95f - 0.5f * k, 2 * Mathf.Sin(k * Mathf.Pi)));
                 }
-                if (s.Hybrid)
+                if (s.Infusion is { } poured && !s.Mastery)
                     for (int i = 0; i < 6; i++)
                     {
                         // The infusion pours into the carrier.
                         float k = Mathf.PosMod(clock * 0.9f + i / 6f, 1);
                         var from = InfusionAt(t, clock);
-                        ink.Dot(from.Lerp(p + Up(1.44f), k) + Up(0.10f * Mathf.Sin(k * Mathf.Pi)), 0.016f * (1 - 0.5f * k), I(s.Infusion!.Value, 0.9f - 0.3f * k));
+                        ink.Dot(from.Lerp(p + Up(1.44f), k) + Up(0.10f * Mathf.Sin(k * Mathf.Pi)), 0.016f * (1 - 0.5f * k), I(poured.SchoolOf(), 0.9f - 0.3f * k));
                     }
                 Seal(p, -1, s.A, World == null);
                 Seal(p, 1, s.B, World == null);
@@ -342,10 +343,10 @@ public partial class WorldView : SplatScene
                 // An open pad says so: a rune circle on the ground, which takes the colour of the school in hand and beckons.
                 bool held = Brush != null, over = t == Hover;
                 float pulse = held ? 0.5f + 0.5f * Mathf.Sin(clock * 3.4f - (t % level.W) * 0.5f) : 0;
-                var ramp = held ? (Ramp)(int)Brush!.Value : Ramp.Astral;
-                var glow = held ? SchoolLight(Brush!.Value) : new Color(1.0f, 0.78f, 0.36f);
+                var ramp = held ? (Ramp)(int)Brush!.Value.SchoolOf() : Ramp.Astral;
+                var glow = held ? SchoolLight(Brush!.Value.SchoolOf()) : new Color(1.0f, 0.78f, 0.36f);
                 PlaceProp("rune_ring", p + Up(0.15f), new Vector3(0, clock * 0.3f + t, 0), Vector3.One * (over ? 0.47f : 0.42f + 0.03f * pulse),
-                    held ? Pal.Glow(Brush!.Value, 1.1f + 0.5f * pulse) : new Color(1.25f, 0.98f, 0.52f));
+                    held ? Pal.Glow(Brush!.Value.SchoolOf(), 1.1f + 0.5f * pulse) : new Color(1.25f, 0.98f, 0.52f));
                 light.Ellipsoid(p + Up(0.105f), new Vector3(0.66f, 0.015f, 0.66f), glow with { A = over ? 0.22f : held ? 0.09f + 0.07f * pulse : 0.06f });
                 if (over) AddLight(p + Up(0.6f), 2.6f, glow, 0.9f);
                 for (int i = 0; i < (held ? 7 : 3); i++)
@@ -369,13 +370,13 @@ public partial class WorldView : SplatScene
         }
         if (Selected >= 0 && board.Pedestals.TryGetValue(Selected, out var selected))
         {
-            Range(Selected, selected.Range, selected.Carrier, true);
+            Range(Selected, selected, true);
             PlaceProp("rune_ring", Tile(Selected) + Up(0.16f), new Vector3(0, clock * 0.42f, 0), Vector3.One * 0.76f, new Color("ffd87a"));
         }
         if (hover && Hover != Selected)
         {
-            if (board.Pedestals.TryGetValue(Hover, out var socket)) Range(Hover, socket.Range, socket.Carrier, false);
-            else if (Brush is { } school) Range(Hover, school.Def().Range, school, false);
+            if (board.Pedestals.TryGetValue(Hover, out var socket)) Range(Hover, socket, false);
+            else if (Brush is { } spell) Range(Hover, new Socket(spell), false);
         }
         foreach (int t in board.Conduits)
         {
@@ -432,7 +433,7 @@ public partial class WorldView : SplatScene
         {
             var school = (School)k;
             float a = k * Mathf.Tau / 10 - Mathf.Tau / 4;
-            bool awake = board.Pedestals.Values.Any(s => s.Carrier == school || s.Infusion == school);
+            bool awake = board.Pedestals.Values.Any(s => s.School == school || s.Infusion?.SchoolOf() == school);
             float glow = awake ? 0.82f + 0.12f * Mathf.Sin(clock * 2.1f + k) : 0.42f;
             Vector3 seat = At(a, 1.03f), out_ = (seat - center).Normalized() * 0.34f, side = new Vector3(-out_.Z, 0, out_.X) * 0.62f;
             Vector3[] lozenge = [seat + out_, seat + side, seat - out_, seat - side];
@@ -479,10 +480,21 @@ public partial class WorldView : SplatScene
         if (kind == Support.Amplify) ink.Dot(c + CamBack * 0.02f, 0.016f, I(ramp, 0.97f));
     }
 
-    void Range(int t, int range, School school, bool selected)
+    void Range(int t, Socket s, bool selected)
     {
         var p = Tile(t) + Up(0.14f);
-        float r = range / (float)Content.Tile;
+        var school = s.School;
+        if (s.Carrier == Spell.EclipseMonolith)
+        {
+            // The Monolith's reach is its bearing: a line across the whole map.
+            var (bx, by) = World.Bearing[s.Aim];
+            var dir = new Vector3(bx, 0, by).Normalized();
+            float far = level.W + level.H;
+            ink.Line(p, p + dir * far, 0.016f, I(school, 0.85f, selected ? 2 : 0.9f), (int)far * 3);
+            for (int i = 1; i < 12; i++) ink.Dot(p + dir * (i * 1.6f + Mathf.PosMod(clock * 1.5f, 1.6f)), 0.03f, I(school, 0.95f));
+            return;
+        }
+        float r = s.Range / (float)Content.Tile;
         Ring(p, r, 0.012f, I(school, 0.72f, selected ? 2 : 0.8f), 96, 2, clock * 0.05f);
         for (int i = 0; i < 8; i++)
         {
@@ -539,8 +551,9 @@ public partial class WorldView : SplatScene
             }
         }
         // Singularity: a lightless heart, ink dragged into a tightening spiral, twin rune rings.
-        foreach (var well in w.Wells)
+        foreach (var well in w.Fields)
         {
+            if (well.Spell != Spell.SingularityWell) continue;
             var p = FloorAt(well.X, well.Y) + Up(0.34f);
             float r = well.Radius / (float)Content.Tile;
             AddLight(p + Up(0.4f), r * 2.2f, SchoolLight(School.Force), 1.35f, 8.0f);
@@ -616,9 +629,9 @@ public partial class WorldView : SplatScene
                 Burst(b, Ramp.Astral, Mathf.PosMod(GameClock * 3, 1), seed + (int)(GameClock * 3), 6, 0.45f, 0.012f);
                 break;
 
-            case FxKind.Lob or FxKind.Vial:
-                bool vial = f.Kind == FxKind.Vial;
-                var school = vial ? School.Blight : School.Tide;
+            case FxKind.Lob:
+                bool vial = false;
+                var school = School.Tide;
                 Vector3 Arc(float u) => a.Lerp(b, u) + Up(5.6f * u * (1 - u));
                 var head = Arc(k);
                 PlaceProp(vial ? "proj_vial" : "proj_tide", head, new Vector3(k * 9.5f + seed, k * 6.2f, k * 4.5f), Vector3.One * (vial ? 1.15f : 1.25f));

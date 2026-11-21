@@ -70,9 +70,9 @@ public static class Ui
         r.AddThemeFontSizeOverride("italics_font_size", size + 3);
         r.AddThemeConstantOverride("line_separation", 3);
         r.AddThemeColorOverride("default_color", color ?? Text);
-        r.MetaHoverStarted += m => Tips.I.Hover(m.AsString(), true, depth, r);
-        r.MetaHoverEnded += m => Tips.I.Hover(m.AsString(), false, depth, r);
-        r.MetaClicked += m => { Tips.I.Clear(); Sfx.Play("ui_click", -6); Tips.Open?.Invoke(m.AsString()); };
+        r.MetaHoverStarted += m => Tips.I.Hover(Uri.UnescapeDataString(m.AsString()), true, depth, r);
+        r.MetaHoverEnded += m => Tips.I.Hover(Uri.UnescapeDataString(m.AsString()), false, depth, r);
+        r.MetaClicked += m => { Tips.I.Clear(); Sfx.Play("ui_click", -6); Tips.Open?.Invoke(Uri.UnescapeDataString(m.AsString())); };
         return r;
     }
 
@@ -103,7 +103,7 @@ public static class Ui
     };
     /// A term as BBCode: its colour, and a link that opens its card. A law not yet witnessed stays ???.
     public static string Ref(Term t, string? shown = null) =>
-        Known(t) ? $"[url={t.Name}][color=#{Hex(Tint(t))}]{shown ?? t.Name}[/color][/url]" : $"[color=#{Hex(Muted)}]???[/color]";
+        Known(t) ? $"[url={Uri.EscapeDataString(t.Name)}][color=#{Hex(Tint(t))}]{shown ?? t.Name}[/color][/url]" : $"[color=#{Hex(Muted)}]???[/color]";
     public static string Ref(string term, string? shown = null) => Ref(Content.Glossary[term], shown);
     public static string Link(string text) => Words.Replace(text, m => Ref(m.Value));
     /// Every other entry that speaks of this one, and for a school the laws it has a hand in.
@@ -115,7 +115,7 @@ public static class Ui
         return found;
     }
 
-    public static readonly string[] KindName = ["Laws", "Schools", "States", "Supports", "Foes", "Rules"];
+    public static readonly string[] KindName = ["Laws", "Schools", "Spells", "States", "Supports", "Foes", "Rules"];
 
     /// The glossary card: who it is, what it does in numbers, and everything else that touches it.
     public static Control TermCard(Term t, float width, int depth)
@@ -132,6 +132,7 @@ public static class Ui
             switch (t.Kind)
             {
                 case Kind.School: Pixel(head, Icon24[(School)t.Index], new Rect2(0, 2, 40, 40)); x = 50; break;
+                case Kind.Spell: Crest(head, (Spell)t.Index, new Rect2(-2, -2, 46, 46)); x = 50; break;
                 case Kind.Support: Pixel(head, SupportIcon[(Support)t.Index], new Rect2(2, 4, 36, 36)); x = 50; break;
                 case Kind.Law:
                     var law = Content.Reactions[t.Index];
@@ -184,6 +185,25 @@ public static class Ui
     public static readonly Dictionary<School, Texture2D> Icon24 = Content.AllSchools.ToDictionary(s => s, s => (Texture2D)Sdf.Icon(s, 24).Tex());
     public static readonly Dictionary<School, Texture2D> Icon16 = Content.AllSchools.ToDictionary(s => s, s => (Texture2D)Sdf.Icon(s, 16).Tex());
     public static readonly Dictionary<Support, Texture2D> SupportIcon = Enum.GetValues<Support>().ToDictionary(s => s, s => (Texture2D)Sdf.Icon(s, 16).Tex());
+
+    /// Each spell's crest as rendered by --icons into icons/, at three sizes so it is drawn crisp wherever it appears.
+    /// A spell without a rendered crest shows its school's sigil.
+    static readonly Dictionary<Spell, Texture2D[]> crests = Content.AllSpells.ToDictionary(s => s, s =>
+    {
+        string path = ProjectSettings.GlobalizePath($"res://icons/{s.Key()}.png");
+        if (!System.IO.File.Exists(path)) return [Icon24[s.SchoolOf()]];
+        var full = Image.LoadFromFile(path);
+        return new[] { 48, 96, 128, full.GetWidth() }.Select(n =>
+        {
+            var img = (Image)full.Duplicate();
+            if (n != img.GetWidth()) img.Resize(n, n, Image.Interpolation.Lanczos);
+            return (Texture2D)ImageTexture.CreateFromImage(img);
+        }).ToArray();
+    });
+    public static Texture2D SpellIcon(Spell s) => crests[s][^1];
+    /// Draws a spell's crest into r, from the smallest rendering that fills it.
+    public static void Crest(CanvasItem c, Spell s, Rect2 r, Color? mod = null) =>
+        c.DrawTextureRect(crests[s].FirstOrDefault(t => t.GetWidth() >= r.Size.X * 0.9f) ?? crests[s][^1], r, false, mod ?? Colors.White);
     public static readonly Texture2D Glow = MakeGlow();
 
     static Texture2D MakeGlow()

@@ -57,6 +57,7 @@ public partial class Main : Node
                 sel is [var x, var y] ? new Vector2I(x, y) : null, cam);
         }
         else if (args is ["--autoplay", var al, var plan]) { Open(al); autoplan = plan.Split(';').Select(x => x.Split(':')).ToList(); }
+        else if (args is ["--icons", var dir]) RenderIcons(dir);
         else if (args is ["--gallery", var keys, ..]) ShowGallery(keys.Split(','), args.Length > 2 ? float.Parse(args[2]) : 0.3f, args.Length > 3 ? float.Parse(args[3]) : 0.35f, args.Length > 4 ? float.Parse(args[4]) : 0);
         else ShowTitle();
     }
@@ -118,6 +119,48 @@ public partial class Main : Node
             case "tap": Click(new Vector2(xy[0], xy[1])); break;
             default: Key(Godot.Key.Key0 + (long)step[0][0] - '0'); Click(play.PadScreen(xy[0], xy[1])); Key(Godot.Key.Escape); break;
         }
+    }
+
+    // --icons <dir>: every spell's crest, rendered on black and on white; the difference between the two is its alpha.
+    const int IconSize = 192;
+    async void RenderIcons(string dir)
+    {
+        System.IO.Directory.CreateDirectory(dir);
+        foreach (var spell in Content.AllSpells)
+        {
+            var shots = new Image[2];
+            for (int k = 0; k < 2; k++)
+            {
+                var view = new SubViewport { Size = new Vector2I(IconSize, IconSize), OwnWorld3D = true, RenderTargetUpdateMode = SubViewport.UpdateMode.Always };
+                view.AddChild(SplatScene.Icon(spell, k == 0 ? Colors.Black : Colors.White));
+                AddChild(view);
+                for (int f = 0; f < 10; f++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                shots[k] = view.GetTexture().GetImage();
+                shots[k].Convert(Image.Format.Rgba8);
+                view.QueueFree();
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            }
+            Matte(shots[0], shots[1]).SavePng(System.IO.Path.Combine(dir, $"{spell.Key()}.png"));
+            GD.Print($"icon {spell.Key()}");
+        }
+        GetTree().Quit();
+    }
+
+    static Image Matte(Image black, Image white)
+    {
+        Color b0 = black.GetPixel(1, 1), w0 = white.GetPixel(1, 1);
+        float span = (w0.R - b0.R + w0.G - b0.G + w0.B - b0.B) / 3;
+        var out_ = Image.CreateEmpty(black.GetWidth(), black.GetHeight(), false, Image.Format.Rgba8);
+        for (int y = 0; y < black.GetHeight(); y++)
+            for (int x = 0; x < black.GetWidth(); x++)
+            {
+                Color b = black.GetPixel(x, y), w = white.GetPixel(x, y);
+                float a = Mathf.Clamp(1 - (w.R - b.R + w.G - b.G + w.B - b.B) / 3 / span, 0, 1);
+                if (a < 0.02f) continue;
+                Color c = new((b.R - (1 - a) * b0.R) / a, (b.G - (1 - a) * b0.G) / a, (b.B - (1 - a) * b0.B) / a, a);
+                out_.SetPixel(x, y, new Color(Mathf.Clamp(c.R, 0, 1), Mathf.Clamp(c.G, 0, 1), Mathf.Clamp(c.B, 0, 1), a));
+            }
+        return out_;
     }
 
     void ShowGallery(string[] keys, float yaw, float pitch, float span)

@@ -18,7 +18,7 @@ public sealed class Level
     /// The map as written; the view reads decoration glyphs from it ('#' and any unknown glyph are Rock to the sim).
     public required string[] Rows;
     public required int[] Spawns;
-    public required School[] Spells;
+    public required School[] Schools;
     public required bool Walls, Conduits;
     public required Wave[] Waves;
 
@@ -90,7 +90,7 @@ public sealed class Level
         {
             Id = id, Name = j.Name, Hint = j.Hint, W = w, H = h, Gold = j.Gold, Lives = j.Lives, Map = map, Rows = j.Map,
             Spawns = Enumerable.Range(0, map.Length).Where(t => map[t] == Terrain.Spawn).ToArray(),
-            Spells = j.Spells?.Select(s => Enum.Parse<School>(s, true)).ToArray() ?? Content.AllSchools,
+            Schools = j.Spells?.Select(s => Enum.Parse<School>(s, true)).ToArray() ?? Content.AllSchools,
             Walls = j.Apparatus?.Contains("wall") ?? true,
             Conduits = j.Apparatus?.Contains("conduit") ?? true,
             Waves = j.Waves.Select(wv => new Wave(wv.Income, wv.Groups.Select(g =>

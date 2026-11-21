@@ -22,7 +22,7 @@ public partial class Play : Control
     bool dragged;
     bool paused, done;
     double acc;
-    School? brush;
+    Spell? brush;
     Tool tool;
     Solution? replay;
 
@@ -244,26 +244,32 @@ public partial class Play : Control
         c.DrawCircle(at, 2.5f, Ui.Bg);
     }
 
-    // ---------- school bar ----------
+    // ---------- school bar, and the fan of a school's spells ----------
 
     Tile wallBtn = null!, conduitBtn = null!;
+    Frame fanPanel = null!;
+    readonly List<Tile> fanCards = [];
+    School? fan;
 
     void BuildCards()
     {
         foreach (var s in Content.AllSchools)
         {
             var school = s;
-            var t = new Tile { Paint = t => Card(t, school), Click = () => SetBrush(brush == school ? null : school) };
+            var t = new Tile { Paint = t => Card(t, school), Click = () => OpenFan(school) };
             bottom.AddChild(t);
             cards.Add(t);
         }
         wallBtn = new Tile { Paint = t => ToolCard(t, Tool.Wall), Click = () => SetTool(Tool.Wall) };
         conduitBtn = new Tile { Paint = t => ToolCard(t, Tool.Conduit), Click = () => SetTool(Tool.Conduit) };
         bottom.AddChild(wallBtn); bottom.AddChild(conduitBtn);
+        fanPanel = new Frame { Visible = false, MouseFilter = MouseFilterEnum.Stop };
+        fanPanel.Draw += DrawFanHeader;
+        AddChild(fanPanel);
     }
 
     // Ten schools are too many to scan as one row: the two rings and the apparatus read as three groups.
-    const float RingGap = 44;
+    const float RingGap = 44, FanW = 172, FanH = 232;
 
     void LayoutCards()
     {
@@ -271,6 +277,67 @@ public partial class Play : Control
         for (int i = 0; i < cards.Count; i++) { cards[i].Position = new Vector2(x0 + i * w + (i >= 5 ? RingGap : 0), 18); cards[i].Size = new Vector2(w, BottomH - 22); }
         wallBtn.Position = new Vector2(x1 + 24, 18); wallBtn.Size = new Vector2(toolW, BottomH - 22);
         conduitBtn.Position = new Vector2(x1 + 24 + toolW, 18); conduitBtn.Size = new Vector2(toolW, BottomH - 22);
+        LayoutFan();
+    }
+
+    /// Opens a school's fan of spells over the bar; asked again, it steps the brush through them.
+    void OpenFan(School s)
+    {
+        if (fan == s)
+        {
+            var spells = Content.SpellsOf(s).ToArray();
+            SetBrush(spells[(Array.IndexOf(spells, brush ?? spells[^1]) + 1) % spells.Length]);
+            return;
+        }
+        fan = s;
+        tool = Tool.None;
+        inspectorKey = "";
+        BuildFan();
+    }
+
+    void CloseFan() { if (fan == null) return; fan = null; BuildFan(); }
+
+    void BuildFan()
+    {
+        foreach (var c in fanCards) c.QueueFree();
+        fanCards.Clear();
+        fanPanel.Visible = fan != null;
+        if (fan is not { } school) return;
+        int i = 0;
+        foreach (var spell in Content.SpellsOf(school))
+        {
+            var sp = spell;
+            int n = ++i;
+            var t = new Tile { Paint = t => SpellCard(t, sp, n), Click = () => { SetBrush(sp); CloseFan(); } };
+            fanPanel.AddChild(t);
+            fanCards.Add(t);
+        }
+        LayoutFan();
+    }
+
+    void LayoutFan()
+    {
+        if (fan is not { } s || cards.Count == 0) return;
+        var card = cards[(int)s];
+        float w = 5 * FanW + 4 * 10 + 36, h = FanH + 76;
+        float x = Mathf.Clamp(card.Position.X + card.Size.X / 2 - w / 2, Pad, Size.X - w - Pad);
+        fanPanel.Position = new Vector2(x, Size.Y - BottomH - h + 6);
+        fanPanel.Size = new Vector2(w, h);
+        for (int i = 0; i < fanCards.Count; i++) { fanCards[i].Position = new Vector2(18 + i * (FanW + 10), 44); fanCards[i].Size = new Vector2(FanW, FanH); }
+        fanPanel.QueueRedraw();
+    }
+
+    void DrawFanHeader()
+    {
+        if (fan is not { } s) return;
+        var c = fanPanel;
+        string title = $"{s.Def().Name.ToUpperInvariant()} · {s.Def().Art.ToUpperInvariant()}";
+        c.DrawString(Ui.Display, new Vector2(0, 32), title, HorizontalAlignment.Center, c.Size.X, 19, Ui.Text);
+        c.DrawString(Ui.Caps, new Vector2(0, c.Size.Y - 10), "CHOOSE A SPELL  ·  PRESS THE KEY AGAIN TO STEP THROUGH THEM", HorizontalAlignment.Center, c.Size.X, 11, Ui.TextDim);
+        // A pointer from the fan down to its school's card.
+        var card = cards[(int)s];
+        float px = card.Position.X + card.Size.X / 2 - c.Position.X;
+        c.DrawColoredPolygon([new(px - 12, c.Size.Y - 1), new(px + 12, c.Size.Y - 1), new(px, c.Size.Y + 12)], Ui.Gold);
     }
 
     void DrawBottom()
@@ -300,9 +367,12 @@ public partial class Play : Control
         c.DrawString(Ui.Strong, new Vector2(x + coin + 5, baseline), text, HorizontalAlignment.Left, -1, size, poor ? Ui.Red : Ui.GoldBright);
     }
 
+    /// A school on the bar. Holding one of its spells, the card wears that spell's crest and name.
     void Card(Tile t, School s)
     {
-        bool sel = brush == s, poor = Gold < s.Def().Cost;
+        var held = brush is { } b && b.SchoolOf() == s ? b : (Spell?)null;
+        int cost = held?.Def().Cost ?? Content.SpellsOf(s).Min(x => x.Def().Cost);
+        bool sel = held != null || fan == s, poor = Gold < cost;
         t.Selected = sel;
         float lift = t.Hot * 3, cx = t.Size.X / 2;
         var ic = new Vector2(cx, 36 - lift);
@@ -313,10 +383,38 @@ public partial class Play : Control
             t.DrawRect(plate.Grow(-0.5f), Pal.Of(s, 2), false, 1);
         }
         Ui.Halo(t, ic, 42 + 6 * t.Hot, Pal.Of(s, 1) * new Color(1, 1, 1, 0.12f + 0.25f * t.Hot));
-        Ui.Pixel(t, Ui.Icon24[s], new Rect2(ic - new Vector2(30, 30), new Vector2(60, 60)), poor && !sel ? new Color(0.45f, 0.45f, 0.5f) : Colors.White);
-        t.DrawString(Ui.Display, new Vector2(0, 85), s.Def().Name.ToUpperInvariant(), HorizontalAlignment.Center, t.Size.X, 16, sel ? Ui.GoldBright : poor ? Ui.Muted : Ui.Text.Lerp(Ui.GoldBright, t.Hot));
-        Price(t, cx, 105, s.Def().Cost, poor);
+        var dim = poor && !sel ? new Color(0.45f, 0.45f, 0.5f) : Colors.White;
+        if (held is { } h) Ui.Crest(t, h, new Rect2(ic - new Vector2(34, 34), new Vector2(68, 68)), dim);
+        else Ui.Pixel(t, Ui.Icon24[s], new Rect2(ic - new Vector2(30, 30), new Vector2(60, 60)), dim);
+        string name = (held?.Def().Name ?? s.Def().Name).ToUpperInvariant();
+        int size = 16;
+        while (size > 11 && Ui.Display.GetStringSize(name, HorizontalAlignment.Left, -1, size).X > t.Size.X - 8) size--;
+        t.DrawString(Ui.Display, new Vector2(0, 85), name, HorizontalAlignment.Center, t.Size.X, size, sel ? Ui.GoldBright : poor ? Ui.Muted : Ui.Text.Lerp(Ui.GoldBright, t.Hot));
+        if (held == null) t.DrawString(Ui.Caps, new Vector2(cx + 22, 106), "FROM", HorizontalAlignment.Left, -1, 10, Ui.TextDim);
+        Price(t, held == null ? cx - 8 : cx, 105, cost, poor);
         t.DrawString(Ui.Strong, new Vector2(16, 20), (((int)s + 1) % 10).ToString(), fontSize: 13, modulate: Ui.TextDim with { A = 0.7f });
+    }
+
+    /// One spell in a school's fan: its crest, name, shape and price.
+    void SpellCard(Tile t, Spell s, int n)
+    {
+        var d = s.Def();
+        bool sel = brush == s, poor = Gold < d.Cost;
+        t.Selected = sel;
+        var r = new Rect2(Vector2.Zero, t.Size);
+        t.DrawRect(r, (sel ? Pal.Of(s.SchoolOf(), 0) with { A = 0.5f } : new Color("0f1729")).Lerp(new Color("1c2944"), t.Hot * 0.6f));
+        t.DrawRect(r.Grow(-0.5f), sel ? Ui.GoldBright : Ui.GoldDim.Lerp(Ui.Gold, t.Hot), false, 1);
+        var ic = new Vector2(t.Size.X / 2, 74 - t.Hot * 4);
+        Ui.Halo(t, ic, 64 + 10 * t.Hot, Pal.Of(s.SchoolOf(), 1) * new Color(1, 1, 1, 0.16f + 0.26f * t.Hot));
+        Ui.Crest(t, s, new Rect2(ic - Vector2.One * 58, Vector2.One * 116), poor && !sel ? new Color(0.5f, 0.5f, 0.55f) : Colors.White);
+        string name = d.Name.ToUpperInvariant();
+        int size = 16;
+        while (size > 11 && Ui.Display.GetStringSize(name, HorizontalAlignment.Left, -1, size).X > t.Size.X - 12) size--;
+        t.DrawString(Ui.Display, new Vector2(0, 156), name, HorizontalAlignment.Center, t.Size.X, size, sel ? Ui.GoldBright : poor ? Ui.Muted : Ui.Text.Lerp(Ui.GoldBright, t.Hot));
+        t.DrawString(Ui.Caps, new Vector2(0, 177), d.Verb.ToUpperInvariant(), HorizontalAlignment.Center, t.Size.X, 11, Pal.Of(s.SchoolOf(), 2).Lerp(Ui.TextDim, 0.4f));
+        t.DrawString(Ui.Body, new Vector2(0, 196), d.Damage > 0 ? $"{d.Damage} dmg · {d.Cooldown / (double)Content.Tps:0.#} s" : $"every {d.Cooldown / (double)Content.Tps:0.#} s", HorizontalAlignment.Center, t.Size.X, 13, Ui.TextDim);
+        Price(t, t.Size.X / 2, 222, d.Cost, poor, 16);
+        t.DrawString(Ui.Strong, new Vector2(10, 20), n.ToString(), fontSize: 12, modulate: Ui.TextDim with { A = 0.6f });
     }
 
     void ToolCard(Tile t, Tool k)
@@ -341,8 +439,8 @@ public partial class Play : Control
         Price(t, t.Size.X / 2, 98, cost, Gold < cost, 15);
     }
 
-    void SetBrush(School? s) { brush = s; tool = Tool.None; if (s != null) selected = -1; inspectorKey = ""; }
-    void SetTool(Tool k) { tool = tool == k ? Tool.None : k; brush = null; inspectorKey = ""; }
+    void SetBrush(Spell? s) { brush = s; tool = Tool.None; if (s != null) selected = -1; inspectorKey = ""; Sfx.Play("ui_click", -8); }
+    void SetTool(Tool k) { tool = tool == k ? Tool.None : k; brush = null; CloseFan(); inspectorKey = ""; }
 
     // ---------- map input ----------
 
@@ -393,6 +491,7 @@ public partial class Play : Control
         if (e is InputEventMouseMotion) { view.Hover = t; return; }
         if (t < 0 || !sell && !clickLeft && e is not InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left }) return;
         map.AcceptEvent();
+        CloseFan();
         if (sell)
         {
             if (!Prep) { if (board.Pedestals.ContainsKey(t)) Toast("Retry the wave (R) to change the board"); return; }
@@ -465,9 +564,11 @@ public partial class Play : Control
             case Key.Q: view.Orbit(new Vector2(-42, 0)); break;
             case Key.E: view.Orbit(new Vector2(42, 0)); break;
             case >= Key.Key0 and <= Key.Key9:
-                int i = ((int)(k.Keycode - Key.Key0) + 9) % 10;
-                SetBrush(brush == (School)i ? null : (School)i);
+                OpenFan((School)(((int)(k.Keycode - Key.Key0) + 9) % 10));
                 Sfx.Play("ui_click", -8);
+                break;
+            case Key.Bracketleft or Key.Bracketright when selected >= 0 && board.Pedestals.TryGetValue(selected, out var aimed) && aimed.Carrier == Spell.EclipseMonolith:
+                Apply(selected, aimed with { Aim = (aimed.Aim + (k.Keycode == Key.Bracketright ? 1 : 7)) % 8 }, "socket");
                 break;
             case Key.Space: BeginOrRetry(); break;
             case Key.R: if (world != null) BeginOrRetry(); break;
@@ -476,7 +577,8 @@ public partial class Play : Control
             case Key.G: OpenGrimoire(); break;
             case Key.Delete or Key.Backspace: if (selected >= 0 && Apply(selected, null, "remove")) selected = -1; break;
             case Key.Escape:
-                if (brush != null || tool != Tool.None || selected >= 0) { brush = null; tool = Tool.None; selected = -1; inspectorKey = ""; }
+                if (fan != null) CloseFan();
+                else if (brush != null || tool != Tool.None || selected >= 0) { brush = null; tool = Tool.None; selected = -1; inspectorKey = ""; }
                 else OpenMenu();
                 break;
             default: return;
@@ -596,12 +698,15 @@ public partial class Play : Control
     {
         var mouse = GetGlobalMousePosition();
         int hoverCard = cards.FindIndex(c => c.GetGlobalRect().HasPoint(mouse));
+        int hoverSpell = fanCards.FindIndex(c => c.GetGlobalRect().HasPoint(mouse));
+        Spell? showSpell = hoverSpell >= 0 ? Content.SpellsOf(fan!.Value).ElementAt(hoverSpell) : hoverCard < 0 ? brush : null;
         var showTool = wallBtn.GetGlobalRect().HasPoint(mouse) ? Tool.Wall : conduitBtn.GetGlobalRect().HasPoint(mouse) ? Tool.Conduit : tool;
         int hoverPad = view.Hover >= 0 && board.Pedestals.ContainsKey(view.Hover) && selected < 0 && brush == null ? view.Hover : -1;
         string key = selected >= 0 && board.Pedestals.TryGetValue(selected, out var ss) ? $"sock{selected}{ss}{Gold}"
+            : showSpell is { } shown ? $"spell{(int)shown}/{Gold}"
             : hoverCard >= 0 ? $"school{hoverCard}/{Gold}"
+            : fan is { } open ? $"school{(int)open}/{Gold}"
             : showTool != Tool.None ? $"tool{showTool}"
-            : brush is { } b ? $"school{(int)b}/{Gold}"
             : hoverPad >= 0 ? $"sock{hoverPad}{board.Pedestals[hoverPad]}"
             : world != null ? $"live{(int)(clock * 4)}"
             : lastResult != null ? $"report{wave}" : $"level{wave}";
@@ -610,7 +715,8 @@ public partial class Play : Control
         inspectorKey = key;
         foreach (var c in insBody.GetChildren()) { insBody.RemoveChild(c); c.QueueFree(); }
         if (key.StartsWith("sock")) InspectSocket(selected >= 0 ? selected : hoverPad, selected >= 0);
-        else if (key.StartsWith("school")) InspectSchool(hoverCard >= 0 ? (School)hoverCard : brush!.Value);
+        else if (key.StartsWith("spell")) InspectSpell(showSpell!.Value);
+        else if (key.StartsWith("school")) InspectSchool(hoverCard >= 0 ? (School)hoverCard : fan!.Value);
         else if (key.StartsWith("tool")) InspectTool(showTool);
         else if (key.StartsWith("live")) InspectLive();
         else if (key.StartsWith("report")) InspectReport(lastResult!);
@@ -653,15 +759,16 @@ public partial class Play : Control
 
     void StatRows(Socket s)
     {
-        var d = s.Carrier.Def();
-        int dmg = d.Damage * s.Potency / 100, inf = (s.Hybrid ? s.Infusion!.Value.Def().Damage : 0) * s.Potency / 100;
+        var d = s.Def;
+        int dmg = d.Damage * s.Potency / 100, inf = s.InfusionDamage;
         string dmgText = dmg + inf == 0 ? "none" : inf > 0 && dmg > 0 ? $"{dmg} + {inf}" : $"{dmg + inf}";
-        if (s.Carrier == School.Astral) dmgText = $"{dmg} to {dmg * (100 + Content.LumRampPct) / 100}";
-        if (s.Carrier == School.Force) dmgText = $"{dmg} + {Content.ImpactPer} per foe";
+        if (s.School == School.Astral && dmg > 0) dmgText = $"{dmg} to {dmg * (100 + Content.LumRampPct) / 100}";
+        if (s.Carrier == Spell.SingularityWell) dmgText = $"{dmg} + {Content.ImpactPer} per foe";
         (Texture2D Icon, string Label, string Value)[] rows =
         [
-            (Ui.Dmg, "Damage", dmgText), (Ui.Cast, "Cast", $"every {s.Cooldown / (double)Content.Tps:0.##} s"),
-            (Ui.RangeG, "Range", $"{Content.Tiles(s.Range)} tiles"), (Ui.Area, "Area", AreaText(s)),
+            (Ui.Dmg, "Damage", dmgText), (Ui.Cast, d.Passive ? "Works" : "Cast", $"every {s.Cooldown / (double)Content.Tps:0.##} s"),
+            (Ui.RangeG, "Reach", s.Carrier == Spell.EclipseMonolith ? $"whole map, {Bearings[s.Aim]}" : $"{Content.Tiles(s.Range)} tiles"),
+            (Ui.Area, "Shape", d.Verb + (s.Area > 0 ? ", +1 tile" : "") + (s.Targets > 1 ? $", {s.Targets} targets" : "")),
         ];
         Painted(rows.Length * 25, c =>
         {
@@ -674,53 +781,46 @@ public partial class Play : Control
         });
     }
 
-    static string AreaText(Socket s)
+    static readonly string[] Bearings = ["east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east"];
+
+    /// Carrier and infusion crests side by side (or one, haloed, for Mastery).
+    void Crests(Spell carrier, Spell? infusion, bool mastery)
     {
-        int amp = s.Area / Content.Tile;
-        return s.Carrier.Def().Delivery switch
+        Painted(92, c =>
         {
-            Delivery.Cone => $"{Content.Tiles(s.Range)}-tile cone",
-            Delivery.Nova => $"{Content.Tiles(s.Range)}-tile ring",
-            Delivery.Lob => $"cross of {(s.Resonant ? 2 : 1) + amp}",
-            Delivery.Bolt => (s.Targets > 1 ? $"{s.Targets} targets" : "one target") + (amp > 0 ? ", arcs +1" : ""),
-            Delivery.Spike => amp > 0 ? "tile + 4 around" : "one tile",
-            Delivery.Vial => $"{3 + 2 * amp} tiles of path",
-            Delivery.Well => $"{Content.Tiles(Content.WellRadius + s.Area + (s.Resonant ? Content.Tile : 0))}-tile well",
-            Delivery.Tether => $"{(s.Resonant ? 5 : Content.BondLinks) + s.Targets - 1 + amp} links",
-            Delivery.Sigil => $"{Content.Tiles(Content.SigilRadius + s.Area)}-tile sigil",
-            _ => s.Resonant ? "pierces a line" : s.Targets > 1 ? $"{s.Targets} beams" : "one beam",
-        };
+            float cx = c.Size.X / 2;
+            if (infusion is { } i && !mastery)
+            {
+                Ui.Halo(c, new Vector2(cx - 58, 46), 54, Pal.Of(carrier.SchoolOf(), 1) * new Color(1, 1, 1, 0.3f));
+                Ui.Halo(c, new Vector2(cx + 58, 46), 54, Pal.Of(i.SchoolOf(), 1) * new Color(1, 1, 1, 0.3f));
+                Ui.Crest(c, carrier, new Rect2(cx - 102, 2, 88, 88));
+                Ui.Crest(c, i, new Rect2(cx + 14, 2, 88, 88));
+                c.DrawString(Ui.Display, new Vector2(cx - 10, 54), "+", HorizontalAlignment.Center, 20, 20, Ui.TextDim);
+            }
+            else
+            {
+                Ui.Halo(c, new Vector2(cx, 46), 60, Pal.Of(carrier.SchoolOf(), 1) * new Color(1, 1, 1, 0.35f));
+                Ui.Crest(c, carrier, new Rect2(cx - 45, 1, 90, 90));
+                if (mastery) c.DrawArc(new Vector2(cx, 46), 50, 0, Mathf.Tau, 64, Pal.Of(carrier.SchoolOf(), 2) with { A = 0.6f }, 1.5f, true);
+            }
+        });
     }
 
     void InspectSocket(int t, bool editable)
     {
         var s = board.Pedestals[t];
         var inf = s.Infusion;
-        Painted(84, c =>
-        {
-            float cx = c.Size.X / 2;
-            if (inf is { } i && !s.Resonant)
-            {
-                Ui.Halo(c, new Vector2(cx - 54, 42), 50, Pal.Of(s.Carrier, 1) * new Color(1, 1, 1, 0.3f));
-                Ui.Halo(c, new Vector2(cx + 54, 42), 50, Pal.Of(i, 1) * new Color(1, 1, 1, 0.3f));
-                Ui.Pixel(c, Ui.Icon24[s.Carrier], new Rect2(cx - 92, 4, 76, 76));
-                Ui.Pixel(c, Ui.Icon24[i], new Rect2(cx + 16, 4, 76, 76));
-                c.DrawLine(new Vector2(cx + 10, 18), new Vector2(cx - 10, 68), Ui.TextDim, 2, true);
-            }
-            else
-            {
-                Ui.Halo(c, new Vector2(cx, 42), 54, Pal.Of(s.Carrier, 1) * new Color(1, 1, 1, 0.35f));
-                Ui.Pixel(c, Ui.Icon24[s.Carrier], new Rect2(cx - 38, 4, 76, 76));
-                if (s.Resonant) c.DrawArc(new Vector2(cx, 42), 46, 0, Mathf.Tau, 64, Pal.Of(s.Carrier, 2) with { A = 0.6f }, 1.5f, true);
-            }
-        });
-        Heading((s.Resonant ? s.Carrier.Def().Mastery : inf is { } ii ? $"{s.Carrier.Def().Name} / {ii.Def().Name}" : s.Carrier.Def().Name).ToUpperInvariant());
-        Caption($"Tower · {s.Cost} gold", Ui.TextDim, HorizontalAlignment.Center);
-        Slot("CARRIER", s.Carrier.Def().Name, Ui.Icon24[s.Carrier], editable ? () => Picker(t, "carrier") : null, null);
-        Slot("INFUSION", inf is { } x ? (s.Resonant ? $"{x.Def().Name} · Mastery" : x.Def().Name) : "Add infusion", inf is { } y ? Ui.Icon24[y] : null,
+        Crests(s.Carrier, inf, s.Mastery);
+        Heading((s.Mastery ? s.Def.Mastery : inf is { } ii ? $"{s.Def.Name} + {ii.Def().Name}" : s.Def.Name).ToUpperInvariant());
+        Caption($"{(s.Mastery ? "Mastery" : s.Resonance ? "Resonance" : s.Hybrid ? "Hybrid" : "Pure")} · {s.Cost} gold", Ui.TextDim, HorizontalAlignment.Center);
+        Slot("CARRIER", s.Def.Name, Ui.SpellIcon(s.Carrier), editable ? () => Picker(t, "carrier") : null, null);
+        Slot("INFUSION", inf is { } x ? (s.Mastery ? $"{x.Def().Name} · Mastery" : s.Resonance ? $"{x.Def().Name} · Resonance" : x.Def().Name) : "Add infusion", inf is { } y ? Ui.SpellIcon(y) : null,
             editable ? () => Picker(t, "infusion") : null, editable && inf != null ? () => Apply(t, s with { Infusion = null }, "remove") : null);
         Slot("SUPPORT", s.A?.ToString() ?? "Add support", s.A is { } a ? Ui.SupportIcon[a] : null, editable ? () => Picker(t, "a") : null, editable && s.A != null ? () => Apply(t, s with { A = null }, "remove") : null);
         Slot("SUPPORT", s.B?.ToString() ?? "Add support", s.B is { } b2 ? Ui.SupportIcon[b2] : null, editable ? () => Picker(t, "b") : null, editable && s.B != null ? () => Apply(t, s with { B = null }, "remove") : null);
+        if (s.Carrier == Spell.EclipseMonolith)
+            Slot("BEARING  ·  [ ]", Bearings[s.Aim], null, editable && Prep ? () => Apply(t, s with { Aim = (s.Aim + 1) % 8 }, "socket") : null,
+                editable && Prep ? () => Apply(t, s with { Aim = (s.Aim + 7) % 8 }, "socket") : null);
         StatRows(s);
         RuleRow();
         Para(Describe(s), 16);
@@ -762,11 +862,12 @@ public partial class Play : Control
     /// What a socket does, in the glossary's words.
     static string Describe(Socket s)
     {
-        var a = s.Carrier.Def();
-        string text = $"{Tag("Carrier")}  {a.Verb}. {a.Essence}.";
-        if (s.Resonant) text += $"\n{Tag("Mastery")}  {a.Mastery}: {a.MasteryText}.";
+        var a = s.Def;
+        string text = $"{Tag("Carrier")}  {Ui.Ref(a.Name)}: {a.Text}";
+        if (s.Mastery) text += $"\n{Tag("Mastery")}  {a.Mastery}: {a.MasteryText}.";
+        else if (s.Resonance) text += $"\n{Tag("Resonance")}  {Ui.Ref(s.Infusion!.Value.Def().Name)}: {s.Infusion.Value.Def().Rider}.";
         else if (s.Infusion is { } i)
-            text += $"\n{Tag("Infusion")}  {i.Def().Essence}." + (SelfLaw(s.Carrier, i) is { } law ? $" Sets off {law.Name} by itself." : "");
+            text += $"\n{Tag("Infusion")}  {i.SchoolOf().Def().Essence}." + (SelfLaw(s.School, i.SchoolOf()) is { } law ? $" Sets off {law.Name} by itself." : "");
         foreach (var sup in s.Supports) text += $"\n{sup}: {sup.Def().Text}";
         if (s.Potency != 100) text += $"\n{Tag("Potency")}  {s.Potency}%.";
         return text;
@@ -783,15 +884,42 @@ public partial class Play : Control
         });
         Heading(d.Name.ToUpperInvariant(), 30);
         Caption($"{d.Art} · {(s <= School.Iron ? "Material" : "Esoteric")} school", Ui.TextDim, HorizontalAlignment.Center);
-        Prices(("NEW TOWER", d.Cost + Content.PedestalCost), ("INFUSE A TOWER", d.Cost));
         RuleRow();
-        Para($"{Tag("Carrier")}  {d.Verb}.");
-        StatRows(new Socket(s));
         Para($"{Tag("Essence")}  {d.Essence}.");
-        Para($"{Tag("Mastery")}  {d.Mastery}: {d.MasteryText}. [color=#{Ui.Hex(Ui.Muted)}]({d.Name} twice on one tower)[/color]");
+        Caption("Its five spells");
+        foreach (var sp in Content.SpellsOf(s))
+        {
+            var spell = sp;
+            var row = new HBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+            var pic = new Control { CustomMinimumSize = new Vector2(52, 52), MouseFilter = MouseFilterEnum.Ignore };
+            pic.Draw += () => Ui.Crest(pic, spell, new Rect2(0, 0, 52, 52), Gold < spell.Def().Cost ? new Color(0.5f, 0.5f, 0.55f) : Colors.White);
+            row.AddChild(pic);
+            var text = Ui.Rich($"{Ui.Ref(spell.Def().Name)}  [color=#{Ui.Hex(Ui.GoldBright)}]{spell.Def().Cost}[/color]\n[color=#{Ui.Hex(Ui.TextDim)}]{spell.Def().Verb}[/color]", 16);
+            text.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            row.AddChild(text);
+            Add(row);
+        }
         Para($"[b]LAWS[/b]  {string.Join($"[color=#{Ui.Hex(Ui.Muted)}] · [/color]", Ui.Refs(Content.Glossary[d.Name]).Where(t => t.Kind == Kind.Law).Select(t => Ui.Ref(t)))}", 16, Ui.TextDim);
         RuleRow();
         Para($"[i]{d.Lore}[/i]", 16, Ui.TextDim);
+        Para(fan == s ? "Choose a spell above, then click a glowing pad." : "Click to open its spells.", 15, Ui.Muted);
+    }
+
+    void InspectSpell(Spell sp)
+    {
+        var d = sp.Def();
+        Crests(sp, null, false);
+        Heading(d.Name.ToUpperInvariant(), 28);
+        Caption($"{sp.SchoolOf().Def().Name} · {d.Verb}", Pal.Of(sp.SchoolOf(), 2).Lerp(Ui.TextDim, 0.3f), HorizontalAlignment.Center);
+        Prices(("NEW TOWER", d.Cost + Content.PedestalCost), ("INFUSE A TOWER", d.Cost));
+        RuleRow();
+        Para(d.Text);
+        StatRows(new Socket(sp));
+        Para($"{Tag("Essence")}  {sp.SchoolOf().Def().Essence}.", 16, Ui.TextDim);
+        Para($"{Tag("Mastery")}  {d.Mastery}: {d.MasteryText}. [color=#{Ui.Hex(Ui.Muted)}]({d.Name} twice)[/color]", 16);
+        Para($"{Tag("Resonance")}  {d.Rider}. [color=#{Ui.Hex(Ui.Muted)}](infused into another {sp.SchoolOf()} spell)[/color]", 16);
+        RuleRow();
+        Para(brush == sp ? "Click a glowing pad to raise it, or a tower to infuse it." : "Click to take it in hand.", 15, Ui.Muted);
     }
 
     void InspectTool(Tool k)
@@ -893,49 +1021,91 @@ public partial class Play : Control
 
     void Picker(int t, string slot)
     {
+        if (slot is "carrier" or "infusion") { SpellPicker(t, slot == "carrier"); return; }
         var s = board.Pedestals[t];
-        var options = new List<(Texture2D? Icon, string Name, string Note, Socket? Result, string Desc)>();
-        if (slot == "carrier")
-            foreach (var x in Content.AllSchools) options.Add((Ui.Icon24[x], x.Def().Name, $"{x.Def().Cost}", s with { Carrier = x }, ""));
-        else if (slot == "infusion")
+        var options = new List<(Texture2D? Icon, string Name, string Note, Socket? Result, string Desc)> { (null, "None", "", slot == "a" ? s with { A = null } : s with { B = null }, "") };
+        foreach (var x in Enum.GetValues<Support>()) options.Add((Ui.SupportIcon[x], x.ToString(), $"{x.Def().Cost}", slot == "a" ? s with { A = x } : s with { B = x }, x.Def().Text));
+        OpenModal("picker", 560, 640, body =>
         {
-            options.Add((null, "None", "", s with { Infusion = null }, ""));
-            foreach (var x in Content.AllSchools)
-            {
-                options.Add((Ui.Icon24[x], x.Def().Name, $"{x.Def().Cost}", s with { Infusion = x },
-                    x == s.Carrier ? $"Mastery: {x.Def().Mastery}" : SelfLaw(s.Carrier, x) is { } law ? $"Sets off {(Ui.Known(Content.Glossary[law.Name]) ? law.Name : "a law not yet witnessed")}" : ""));
-            }
-        }
-        else
-        {
-            options.Add((null, "None", "", slot == "a" ? s with { A = null } : s with { B = null }, ""));
-            foreach (var x in Enum.GetValues<Support>()) options.Add((Ui.SupportIcon[x], x.ToString(), $"{x.Def().Cost}", slot == "a" ? s with { A = x } : s with { B = x }, x.Def().Text));
-        }
-        OpenModal("picker", 560, slot is "a" or "b" ? 640 : 520, body =>
-        {
-            body.AddChild(Ui.Label(slot switch { "carrier" => "CHOOSE THE CARRIER", "infusion" => "CHOOSE THE INFUSION", _ => "CHOOSE A SUPPORT" }, 22, Ui.Text, Ui.Display, HorizontalAlignment.Center));
-            var grid = new GridContainer { Columns = slot is "a" or "b" ? 1 : 2 };
-            grid.AddThemeConstantOverride("h_separation", 8); grid.AddThemeConstantOverride("v_separation", 6);
+            body.AddChild(Ui.Label("CHOOSE A SUPPORT", 22, Ui.Text, Ui.Display, HorizontalAlignment.Center));
+            var grid = new GridContainer { Columns = 1 };
+            grid.AddThemeConstantOverride("v_separation", 6);
             body.AddChild(grid);
             foreach (var (icon, name, note, result, desc) in options)
             {
-                bool support = slot is "a" or "b";
                 // What can't be afforded says so before the click, not after.
-                bool poor = result != null && result.Cost - s.Cost > Gold, current = result == s;
-                var opt = new Tile { CustomMinimumSize = new Vector2(support ? 500 : 248, support ? 72 : 54), Disabled = poor };
+                bool poor = result != null && result.Cost - s.Cost > Gold, current = result == s, invalid = result?.Error != null;
+                var opt = new Tile { CustomMinimumSize = new Vector2(500, 72), Disabled = poor || invalid };
                 opt.Paint = c =>
                 {
                     var r = new Rect2(Vector2.Zero, c.Size);
-                    float hot = poor ? 0 : c.Hot;
+                    float hot = opt.Disabled ? 0 : c.Hot;
                     c.DrawRect(r, new Color("0f1729").Lerp(new Color("1c2944"), hot));
                     c.DrawRect(r.Grow(-0.5f), current ? Ui.GoldBright : Ui.GoldDim.Lerp(Ui.GoldBright, hot), false, 1);
-                    if (icon != null) Ui.Pixel(c, icon, new Rect2(6, (c.Size.Y - 40) / 2, 40, 40), poor ? new Color(0.45f, 0.45f, 0.5f) : Colors.White);
-                    c.DrawString(Ui.Display, new Vector2(56, desc != "" ? 23 : c.Size.Y / 2 + 6), name.ToUpperInvariant(), HorizontalAlignment.Left, -1, 16, poor ? Ui.Muted : Ui.Text);
-                    if (desc != "") c.DrawMultilineString(Ui.Body, new Vector2(56, 42), desc, HorizontalAlignment.Left, c.Size.X - (support ? 130 : 62), 14, 2, support ? Ui.TextDim : Ui.Gold);
-                    if (note != "") Price(c, c.Size.X - 34, support ? c.Size.Y / 2 + 6 : 23, int.Parse(note), poor, 15);
+                    var dim = opt.Disabled ? new Color(0.45f, 0.45f, 0.5f) : Colors.White;
+                    if (icon != null) Ui.Pixel(c, icon, new Rect2(6, (c.Size.Y - 40) / 2, 40, 40), dim);
+                    c.DrawString(Ui.Display, new Vector2(56, desc != "" ? 23 : c.Size.Y / 2 + 6), name.ToUpperInvariant(), HorizontalAlignment.Left, -1, 16, opt.Disabled ? Ui.Muted : Ui.Text);
+                    if (desc != "") c.DrawMultilineString(Ui.Body, new Vector2(56, 42), invalid ? result!.Error! : desc, HorizontalAlignment.Left, c.Size.X - 130, 14, 2, invalid ? Ui.Red : Ui.TextDim);
+                    if (note != "") Price(c, c.Size.X - 34, c.Size.Y / 2 + 6, int.Parse(note), poor, 15);
                 };
                 opt.Click = () => { if (Apply(t, result, "socket")) CloseModal(); };
                 grid.AddChild(opt);
+            }
+        });
+    }
+
+    /// All fifty spells as a spellbook: a column per school, a row per spell. Hovering one says what choosing it would make.
+    void SpellPicker(int t, bool carrier)
+    {
+        var s = board.Pedestals[t];
+        OpenModal("picker", 1010, carrier ? 640 : 700, body =>
+        {
+            body.AddChild(Ui.Label(carrier ? "CHOOSE THE CARRIER" : "CHOOSE THE INFUSION", 22, Ui.Text, Ui.Display, HorizontalAlignment.Center));
+            var note = Ui.Rich(carrier ? "The Carrier sets the tower's shape." : "The same spell is Mastery; another of its school, Resonance; any other school, a hybrid.", 16, Ui.TextDim);
+            note.CustomMinimumSize = new Vector2(0, 52);
+            var grid = new GridContainer { Columns = 10 };
+            grid.AddThemeConstantOverride("h_separation", 6); grid.AddThemeConstantOverride("v_separation", 6);
+            foreach (var school in Content.AllSchools)
+            {
+                var head = new Control { CustomMinimumSize = new Vector2(92, 30), MouseFilter = MouseFilterEnum.Ignore };
+                var sc = school;
+                head.Draw += () => head.DrawString(Ui.Display, new Vector2(0, 21), sc.Def().Name.ToUpperInvariant(), HorizontalAlignment.Center, head.Size.X, 13, Pal.Of(sc, 2).Lerp(Ui.Text, 0.3f));
+                grid.AddChild(head);
+            }
+            for (int row = 0; row < 5; row++)
+                foreach (var school in Content.AllSchools)
+                {
+                    var spell = (Spell)((int)school * 5 + row);
+                    var result = carrier ? s with { Carrier = spell, Aim = spell == Spell.EclipseMonolith ? s.Aim : 0 } : s with { Infusion = spell };
+                    if (result.Error != null) result = result with { A = result.A == Support.Split ? null : result.A, B = result.B == Support.Split ? null : result.B };
+                    bool poor = result.Cost - s.Cost > Gold, current = (carrier ? s.Carrier : s.Infusion) == spell;
+                    string kind = carrier ? "" : spell == s.Carrier ? $"Mastery · {s.Def.Mastery}: {s.Def.MasteryText}."
+                        : spell.SchoolOf() == s.School ? $"Resonance: {spell.Def().Rider}."
+                        : SelfLaw(s.School, spell.SchoolOf()) is { } law ? $"Hybrid · sets off {(Ui.Known(Content.Glossary[law.Name]) ? law.Name : "a law not yet witnessed")} by itself."
+                        : $"Hybrid · lands {spell.SchoolOf()} Essence after {s.Def.Name}.";
+                    var opt = new Tile { CustomMinimumSize = new Vector2(92, 92), Disabled = poor };
+                    opt.Paint = c =>
+                    {
+                        var r = new Rect2(Vector2.Zero, c.Size);
+                        float hot = poor ? 0 : c.Hot;
+                        c.DrawRect(r, new Color("0f1729").Lerp(new Color("1c2944"), hot));
+                        c.DrawRect(r.Grow(-0.5f), current ? Ui.GoldBright : Ui.GoldDim.Lerp(Ui.GoldBright, hot) with { A = 0.6f + 0.4f * hot }, false, 1);
+                        Ui.Crest(c, spell, new Rect2(10, 2, 72, 72), poor ? new Color(0.4f, 0.4f, 0.45f) : Colors.White);
+                        if (!carrier && spell == s.Carrier) Ui.Star(c, new Vector2(12, 12), 6, Ui.GoldBright);
+                        else if (!carrier && spell.SchoolOf() == s.School) Ui.Star(c, new Vector2(12, 12), 4, Ui.Gold);
+                        Price(c, c.Size.X / 2, 88, result.Cost - s.Cost, poor, 13);
+                    };
+                    opt.Hovered = () => note.Text = Ui.Link($"[b]{spell.Def().Name.ToUpperInvariant()}[/b]  {spell.Def().Verb}. " + (carrier ? spell.Def().Text : kind));
+                    opt.Click = () => { if (Apply(t, result, "socket")) CloseModal(); };
+                    grid.AddChild(opt);
+                }
+            body.AddChild(grid);
+            body.AddChild(note);
+            if (!carrier && s.Infusion != null)
+            {
+                var none = Ui.Button("NO INFUSION", () => { if (Apply(t, s with { Infusion = null }, "remove")) CloseModal(); }, 15);
+                none.CustomMinimumSize = new Vector2(0, 38);
+                body.AddChild(none);
             }
         });
     }
@@ -1153,13 +1323,13 @@ public partial class Play : Control
         var cur = board.Pedestals.GetValueOrDefault(view.Hover);
         if (cur?.Infusion == b) return;
         int cost = (cur == null ? new Socket(b) : cur with { Infusion = b }).Cost - (cur?.Cost ?? 0);
-        string verb = cur == null ? "NEW TOWER" : cur.Carrier == b ? "MASTERY" : cur.Infusion == null ? "INFUSE" : "REPLACE INFUSION";
+        string verb = cur == null ? "NEW TOWER" : cur.Carrier == b ? "MASTERY" : b.SchoolOf() == cur.School ? "RESONANCE" : cur.Infusion == null ? "INFUSE" : "REPLACE INFUSION";
         float tw = Ui.Caps.GetStringSize(verb, HorizontalAlignment.Left, -1, 12).X, nw = Ui.Strong.GetStringSize($"{Math.Abs(cost)}", HorizontalAlignment.Left, -1, 19).X, w = 16 + 22 + nw + 12 + tw + 14;
         var at = view.Project(view.Tile(view.Hover) + Vector3.Up * (cur == null ? 2.1f : 2.5f));
         var box = new Rect2(Mathf.Clamp(at.X - w / 2, 4, o.Size.X - w - 4), Mathf.Max(4, at.Y - 34), w, 34);
         bool poor = cost > Gold;
         o.DrawRect(box, new Color(0.03f, 0.05f, 0.09f, 0.92f));
-        o.DrawRect(box.Grow(-0.5f), poor ? Ui.Red : Pal.Of(b, 2), false, 1);
+        o.DrawRect(box.Grow(-0.5f), poor ? Ui.Red : Pal.Of(b.SchoolOf(), 2), false, 1);
         Price(o, box.Position.X + 16 + (22 + nw) / 2, box.Position.Y + 24, Math.Abs(cost), poor, 19);
         o.DrawString(Ui.Caps, new Vector2(box.End.X - 14 - tw, box.Position.Y + 22), verb, HorizontalAlignment.Left, -1, 12, poor ? Ui.Red : Ui.Text);
     }
@@ -1173,18 +1343,19 @@ public partial class Play : Control
         float w = gap + (icon + gap) * 4 + 22;
         var box = new Rect2(Mathf.Clamp(at.X - w / 2, 4, o.Size.X - w - 4), Mathf.Max(4, at.Y - icon - 12), w, icon + 12);
         o.DrawRect(box, new Color(0.03f, 0.05f, 0.09f, 0.9f));
-        o.DrawRect(box.Grow(-0.5f), Pal.Of(s.Carrier, 1), false, 1);
+        o.DrawRect(box.Grow(-0.5f), Pal.Of(s.School, 1), false, 1);
         float x = box.Position.X + gap, y = box.Position.Y + 6;
-        void Cell(Texture2D? tex, bool resonant = false)
+        void Cell(Texture2D? tex, Spell? spell = null, bool mastery = false)
         {
             var r = new Rect2(x, y, icon, icon);
-            if (tex != null) Ui.Pixel(o, tex, r);
+            if (spell is { } sp) Ui.Crest(o, sp, r.Grow(3));
+            else if (tex != null) Ui.Pixel(o, tex, r);
             else o.DrawRect(r.Grow(-5), Ui.GoldDim with { A = 0.7f }, false, 1);
-            if (resonant) o.DrawRect(r.Grow(1), Ui.GoldBright, false, 1);
+            if (mastery) o.DrawRect(r.Grow(1), Ui.GoldBright, false, 1);
             x += icon + gap;
         }
-        Cell(Ui.Icon24[s.Carrier]);
-        Cell(s.Infusion is { } i ? Ui.Icon24[i] : null, s.Resonant);
+        Cell(null, s.Carrier);
+        Cell(null, s.Infusion, s.Mastery);
         o.DrawLine(new Vector2(x + 4, y + 2), new Vector2(x + 4, y + icon - 2), Ui.GoldDim, 1);
         x += 14;
         Cell(s.A is { } a ? Ui.SupportIcon[a] : null);
@@ -1196,6 +1367,7 @@ public partial class Play : Control
         ["Wet"] = School.Tide, ["Tide"] = School.Tide, ["Storm"] = School.Storm, ["Flame"] = School.Flame, ["Frost"] = School.Frost, ["Ice"] = School.Frost,
         ["Frozen"] = School.Frost, ["Burning"] = School.Flame, ["Iron"] = School.Iron, ["Ironclad"] = School.Iron, ["Mire"] = School.Blight,
         ["Force"] = School.Force, ["Astral"] = School.Astral, ["Bound"] = School.Link, ["Echoed"] = School.Time, ["Steam"] = School.Tide,
+        ["Pitch"] = School.Flame, ["Absolute"] = School.Frost, ["Zero"] = School.Frost, ["Stone"] = School.Iron, ["Wall"] = School.Iron, ["3"] = School.Frost,
     };
 
     static (string Text, Color Col)[] Recipe(ReactionDef r) =>
@@ -1228,20 +1400,30 @@ public partial class Play : Control
                 ("Soaked", e.Def.Tidebearer ? 0 : e.Soaked, School.Tide), ("Burning", e.Burning, School.Flame), ("Charged", e.Charged, School.Storm), ("Frozen", e.Frozen, School.Frost),
                 ($"Chilled ×{e.Chill}", e.ChillT, School.Frost), ("Ironclad", e.Ironclad, School.Iron), ("Blighted", e.Blighted, School.Blight), ("Bound", e.BondT, School.Link),
                 ("Dilated", e.Dilated, School.Time), ($"Illuminated ×{e.Lum}", e.LumT, School.Astral), ("Grounded", e.Grounded, School.Force),
+                ($"Stasis, holding {e.Held}", e.Stasis, School.Time), ("Anchored", e.AnchorT, School.Time), ("Putrid", e.Rot, School.Blight), ("Pinned", e.Pinned, School.Iron),
             })
                 if (ticks > 0) lines.Add(($"{name} {Content.Sec(ticks)}", Pal.Of(s, 2)));
             if (e.Echo > 0) lines.Add(($"Echoed ×{e.Echo}", Pal.Of(School.Time, 2)));
             if (e.RedHot) lines.Add(("Red-Hot", new Color("ff8a3a")));
+            if (e.Entomber != null) lines.Add(("Entombed", Pal.Of(School.Frost, 2)));
+            if (e.Frozen > 0 && e.Cracks > 0) lines.Add(($"Cracked ×{e.Cracks} of {Content.BrittleHits}", Pal.Of(School.Frost, 2)));
+            if (e.Martyr is { Dead: false } knot) lines.Add(($"Knotted to {knot.Def.Name}", Pal.Of(School.Link, 2)));
             lines.Add((e.Def.Rule, Ui.TextDim));
         }
         else
         {
             int t = view.Hover;
-            if (world.Surf[t] == Surface.Dry && world.Steam[t] == 0 && world.Spike[t] == 0) return;
+            foreach (var (name, ticks, school) in new (string, int, School)[]
+            {
+                ("Steam", world.Steam[t], School.Tide), ("Miasma", world.Miasma[t], School.Blight), ("Scalding cloud", world.Scald[t], School.Force),
+                ("Iron Spike", world.Spike[t], School.Iron), (world.Barbed[t] ? "Barbed Caltrops" : "Caltrops", world.Caltrop[t], School.Iron),
+                ("Charged ground", world.Static[t], School.Storm), ("Prism", world.Prism[t], School.Frost), ("Damp air", world.Humid[t], School.Tide),
+            })
+                if (ticks != 0) lines.Add(($"{name}{(ticks > 0 ? $" {Content.Sec(ticks)}" : "")}", Pal.Of(school, 2)));
+            if (world.Surf[t] != Surface.Dry) lines.Insert(0, ($"{world.Surf[t]} {(world.SurfT[t] == 0 ? "(lasting)" : Content.Sec(world.SurfT[t]))}", Ui.Text));
+            if (world.Twin[t] >= 0) lines.Add(("Waystone: copies onto a far tile", Pal.Of(School.Link, 2)));
+            if (lines.Count == 0) return;
             title = "GROUND";
-            if (world.Surf[t] != Surface.Dry) lines.Add(($"{world.Surf[t]} {(world.SurfT[t] == 0 ? "(lasting)" : Content.Sec(world.SurfT[t]))}", Ui.Text));
-            if (world.Steam[t] > 0) lines.Add(($"Steam {Content.Sec(world.Steam[t])}", Ui.Text));
-            if (world.Spike[t] != 0) lines.Add(("Iron Spike", Pal.Of(School.Iron, 2)));
         }
         var at = o.GetLocalMousePosition() + new Vector2(22, 18);
         float w = Math.Max(220, lines.Append((title, Ui.Text)).Max(l => Ui.Body.GetStringSize(l.Item1, HorizontalAlignment.Left, -1, 16).X) + 40), h = 40 + lines.Count * 23;

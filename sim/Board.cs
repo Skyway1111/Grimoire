@@ -2,40 +2,52 @@ using System.Text.Json;
 
 namespace Grimoire;
 
-/// What sits on a pedestal: Carrier alone (pure), Carrier+Infusion (hybrid), or Carrier+Carrier (resonant), plus up to two supports.
-public sealed record Socket(School Carrier, School? Infusion = null, Support? A = null, Support? B = null)
+/// What sits on a pedestal: a Carrier spell alone, with itself (Mastery), with another of its school (Resonance) or of
+/// another school (hybrid), plus up to two supports. Aim is the Eclipse Monolith's bearing in eighths of a turn.
+public sealed record Socket(Spell Carrier, Spell? Infusion = null, Support? A = null, Support? B = null, int Aim = 0)
 {
-    public bool Resonant => Infusion == Carrier;
-    public bool Hybrid => Infusion is { } i && i != Carrier;
+    public School School => Carrier.SchoolOf();
+    public SpellDef Def => Carrier.Def();
+    public bool Mastery => Infusion == Carrier;
+    public bool Resonance => Infusion is { } i && i != Carrier && i.SchoolOf() == School;
+    public bool Hybrid => Infusion is { } i && i.SchoolOf() != School;
     public bool Has(Support s) => A == s || B == s;
     public IEnumerable<Support> Supports => new[] { A, B }.OfType<Support>();
-    public int Cost => Content.PedestalCost + Carrier.Def().Cost + (Infusion?.Def().Cost ?? 0) + Supports.Sum(s => s.Def().Cost);
-    public bool Aimed => Carrier.Def().Delivery is not (Delivery.Cone or Delivery.Nova or Delivery.Well);
+    public int Cost => Content.PedestalCost + Def.Cost + (Infusion?.Def().Cost ?? 0) + Supports.Sum(s => s.Def().Cost);
 
     static int Pct(int v, params (bool On, int Pct)[] mods) => mods.Where(m => m.On).Aggregate(v, (a, m) => a * m.Pct / 100);
-    public int Cooldown => Math.Max(2, Pct(Carrier.Def().Cooldown, (Hybrid, Content.HybridCooldownPct), (Has(Support.Rapid), 50),
-        (Has(Support.Overcharge), 200), (Has(Support.Amplify), Content.AmplifyCdPct), (Has(Support.Trigger), Content.TriggerCdPct)));
+    public int Cooldown => Math.Max(2, Pct(Def.Cooldown, (Hybrid, Content.HybridCooldownPct), (Has(Support.Rapid), 50),
+        (Has(Support.Overcharge), 200), (Has(Support.Amplify), Content.AmplifyCdPct), (Has(Support.Trigger), Content.TriggerCdPct),
+        (Infusion == Spell.MetronomeSpire && Resonance, 75)));
     public int Potency => Pct(100, (Hybrid, Content.HybridPotency), (Has(Support.Rapid), 50), (Has(Support.Overcharge), 250));
+    /// What a hybrid infusion's Essence strikes for: its own damage, cut to its own pace when the carrier casts faster.
+    public int InfusionDamage => Hybrid && Infusion!.Value.Def() is var i ? i.Damage * Potency / 100 * Math.Min(Def.Cooldown, i.Cooldown) / i.Cooldown : 0;
     public int Area => Has(Support.Amplify) ? Content.Tile : 0;
-    public int Range => Carrier.Def().Range + (Carrier.Def().Delivery is Delivery.Cone or Delivery.Nova ? Area : 0);
+    public int Range => Def.Range + (Def.Radial ? Area : 0);
     public int Linger => Has(Support.Lingering) ? 200 : 100;
     public int Targets => Has(Support.Split) ? 3 : 1;
 
-    public override string ToString() => (Infusion is { } i ? $"{Carrier}+{i}" : $"{Carrier}") + string.Concat(Supports.Select(s => $"/{s}"));
+    public override string ToString() => (Infusion is { } i ? $"{Carrier}+{i}" : $"{Carrier}") + string.Concat(Supports.Select(s => $"/{s}")) + (Aim != 0 ? $"@{Aim}" : "");
+    /// A school's name stands for its foundation spell.
+    static Spell SpellOf(string x) => Enum.TryParse<Spell>(x.Trim(), true, out var s) ? s : Enum.Parse<School>(x.Trim(), true).Foundation();
     public static Socket Parse(string s)
     {
-        var parts = s.Split('/');
-        var p = parts[0].Split('+').Select(x => Enum.Parse<School>(x.Trim(), true)).ToArray();
+        var at = s.Split('@');
+        var parts = at[0].Split('/');
+        var p = parts[0].Split('+').Select(SpellOf).ToArray();
         var sup = parts.Skip(1).Select(x => Enum.Parse<Support>(x.Trim(), true)).ToArray();
-        return new(p[0], p.Length > 1 ? p[1] : null, sup.Length > 0 ? sup[0] : null, sup.Length > 1 ? sup[1] : null);
+        return new(p[0], p.Length > 1 ? p[1] : null, sup.Length > 0 ? sup[0] : null, sup.Length > 1 ? sup[1] : null, at.Length > 1 ? int.Parse(at[1]) & 7 : 0);
     }
 
     /// Null if this socket is well-formed, else why not.
-    public string? Error => A != null && A == B ? "a support can only be socketed once" : Has(Support.Split) && !Aimed ? $"Split needs an aimed spell, not a {Carrier.Def().Delivery}" : null;
+    public string? Error => A != null && A == B ? "a support can only be socketed once" : Has(Support.Split) && !Def.Aimed ? $"Split needs an aimed spell, not {Def.Name}" : null;
 
-    /// Every spell pairing buildable from these schools: pure, resonant, and ordered hybrids (no supports).
-    public static IEnumerable<Socket> All(School[] schools) =>
-        schools.SelectMany(a => schools.Select(b => new Socket(a, b)).Prepend(new Socket(a)));
+    /// Every spell pairing buildable from these schools: pure, Mastery, Resonance and ordered hybrids (no supports).
+    public static IEnumerable<Socket> All(School[] schools)
+    {
+        var spells = Content.AllSpells.Where(x => schools.Contains(x.SchoolOf())).ToArray();
+        return spells.SelectMany(a => spells.Select(b => new Socket(a, b)).Prepend(new Socket(a)));
+    }
 }
 
 public sealed class Board
@@ -61,7 +73,7 @@ public sealed class Board
         foreach (var (t, s) in Pedestals)
         {
             if (lv.Map[t] != Terrain.Pad) return $"pedestal at {Xy(lv, t)} is not on a pad";
-            if (!lv.Spells.Contains(s.Carrier) || s.Infusion is { } i && !lv.Spells.Contains(i)) return $"{s} not available here";
+            if (!lv.Schools.Contains(s.School) || s.Infusion is { } i && !lv.Schools.Contains(i.SchoolOf())) return $"{s} not available here";
             if (s.Error is { } e) return $"{s}: {e}";
         }
         foreach (int t in Walls.Concat(Conduits))

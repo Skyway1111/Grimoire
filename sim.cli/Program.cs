@@ -28,14 +28,14 @@ switch (args.FirstOrDefault())
 static void Show(Level lv, string? path)
 {
     var b = path == null ? new Board() : Solution.Parse(lv, File.ReadAllText(path)).For(lv.Waves.Length - 1);
-    Console.WriteLine($"{lv.Id} {lv.Name}   gold {lv.Gold}   spells {string.Join(" ", lv.Spells)}");
+    Console.WriteLine($"{lv.Id} {lv.Name}   gold {lv.Gold}   spells {string.Join(" ", lv.Schools)}");
     Console.WriteLine("   " + string.Concat(Enumerable.Range(0, lv.W).Select(x => x % 10)));
     for (int y = 0; y < lv.H; y++)
     {
         var row = Enumerable.Range(0, lv.W).Select(x =>
         {
             int t = y * lv.W + x;
-            if (b.Pedestals.TryGetValue(t, out var s)) return s.Resonant ? char.ToUpper(s.Carrier.ToString()[0]) : char.ToLower(s.Carrier.ToString()[0]);
+            if (b.Pedestals.TryGetValue(t, out var s)) return s.Mastery ? char.ToUpper(s.School.ToString()[0]) : char.ToLower(s.School.ToString()[0]);
             if (b.Walls.Contains(t)) return 'W';
             if (b.Conduits.Contains(t)) return '=';
             return " .o~SG"[(int)lv.Map[t]] is var c && c == ' ' ? '#' : c;
@@ -57,7 +57,7 @@ static void RunSolution(Level lv, string path)
 static void Sweep(Level lv, int n, int seed)
 {
     var pads = Enumerable.Range(0, lv.Map.Length).Where(t => lv.Map[t] == Terrain.Pad).ToArray();
-    var sockets = Socket.All(lv.Spells).ToArray();
+    var sockets = Socket.All(lv.Schools).ToArray();
     var supports = Enum.GetValues<Support>();
     var rng = new Random(seed);
     var seen = new HashSet<string>();

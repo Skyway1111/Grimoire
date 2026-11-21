@@ -801,7 +801,7 @@ public partial class SplatScene : Node3D
         level = lv;
         stage?.QueueFree();
         preview = null;
-        previewSchool = null;
+        previewSpell = null;
         stage = new Node3D { Name = "Battlefield" };
         AddChild(stage);
         sockets.Clear();
@@ -1080,6 +1080,33 @@ public partial class SplatScene : Node3D
         return root;
     }
 
+    /// A spell's crest alone and square on, for its HUD icon (Main --icons renders one on black and one on white).
+    public static SplatScene Icon(Spell spell, Color background)
+    {
+        LoadCatalog();
+        var root = new SplatScene();
+        root.Ready += () =>
+        {
+            Island(Vector2.Zero, new Vector2(4, 4));
+            root.camera = Camera(root, true);
+            var env = (Godot.Environment)Night.Duplicate();
+            env.BackgroundColor = background;
+            env.GlowEnabled = false;
+            root.camera.Environment = env;
+            root.focus = root.targetFocus = Vector3.Zero;
+            root.span = 2.05f; root.zoom = root.targetZoom = 1;
+            root.pitch = root.targetPitch = 0.05f;
+            root.FrameCamera();
+            Focus(root, spell, 1);
+            root.Moonlight(root, [new List<Splat>()], new Aabb(new Vector3(-2, -2, -2), new Vector3(4, 4, 4)));
+            root.ClearLights();
+            root.AddLight(new Vector3(-0.9f, 1.0f, 1.5f), 4.5f, new Color(1.0f, 0.82f, 0.58f), 0.95f);
+            root.AddLight(new Vector3(1.1f, -0.5f, 1.3f), 4.0f, new Color(0.45f, 0.65f, 1.0f), 0.55f);
+            root.FlushLights();
+        };
+        return root;
+    }
+
     public static SplatScene Reliquary()
     {
         LoadCatalog();
@@ -1177,22 +1204,21 @@ public partial class SplatScene : Node3D
         var school = spell.SchoolOf();
         var model = Model(spell.Key());
         model.Scale = Vector3.One * size;
-        // Rich, deeply saturated Elden-Ring crest hue (no pastel washout!)
         model.SetInstanceShaderParameter("tint", Pal.Of(school, 1).Lerp(Pal.Of(school, 2), 0.72f));
         parent.AddChild(model);
         return model;
     }
 
     MultiMeshInstance3D? preview;
-    School? previewSchool;
+    Spell? previewSpell;
 
-    protected void Preview(int tile, School? school)
+    protected void Preview(int tile, Spell? spell)
     {
-        if (previewSchool != school || preview != null && !IsInstanceValid(preview))
+        if (previewSpell != spell || preview != null && !IsInstanceValid(preview))
         {
             if (IsInstanceValid(preview)) preview!.QueueFree();
-            previewSchool = school;
-            preview = school is { } s ? Focus(stage, (Spell)((int)s * 5), 0.88f) : null;
+            previewSpell = spell;
+            preview = spell is { } s ? Focus(stage, s, 0.88f) : null;
         }
         if (preview != null) preview.Position = Tile(tile) + Vector3.Up * 1.18f;
     }
@@ -1215,14 +1241,15 @@ public partial class SplatScene : Node3D
                 var root = new Node3D { Name = $"Pedestal_{t}", Position = Tile(t) };
                 stage.AddChild(root);
                 root.AddChild(Model("plinth"));
-                var focus = Focus(root, (Spell)((int)socket.Carrier * 5), socket.Resonant ? 1.18f : 0.98f);
-                var infusion = socket.Hybrid ? Focus(root, (Spell)((int)socket.Infusion!.Value * 5), 0.52f) : null;
+                var focus = Focus(root, socket.Carrier, socket.Mastery ? 1.18f : 0.98f);
+                var infusion = socket.Infusion is { } inf && !socket.Mastery ? Focus(root, inf, 0.52f) : null;
                 MultiMeshInstance3D? halo = null;
-                if (socket.Resonant)
+                if (socket.Mastery || socket.Resonance)
                 {
+                    // Mastery wears a broad halo; Resonance a narrower one.
                     halo = Model("rune_ring");
-                    halo.Scale = Vector3.One * 0.56f;
-                    halo.SetInstanceShaderParameter("tint", Pal.Of(socket.Carrier, 2));
+                    halo.Scale = Vector3.One * (socket.Mastery ? 0.56f : 0.42f);
+                    halo.SetInstanceShaderParameter("tint", Pal.Of(socket.School, 2));
                     root.AddChild(halo);
                 }
                 sockets[t] = tower = new Pedestal(root, socket, focus, infusion, halo);
@@ -1231,7 +1258,7 @@ public partial class SplatScene : Node3D
             float phase = clock * 1.65f + t * 0.84f;
             float hover = 0.08f * Mathf.Sin(phase);
             tower.Focus.Position = new Vector3(0, 1.44f + hover, -0.06f);
-            // Graceful ceremonial sway facing the viewer's orbit angle so every Elden-Ring crest reads heroically from 360°!
+            // A slow sway that keeps the crest turned toward the viewer.
             tower.Focus.Rotation = new Vector3(0.08f * Mathf.Sin(phase * 0.5f), yaw + Mathf.Sin(phase * 0.45f) * 0.32f, Mathf.Sin(phase * 0.8f) * 0.05f);
             if (tower.Infusion is { } rune)
             {
@@ -1330,6 +1357,7 @@ public partial class SplatScene : Node3D
         if (world != null)
             foreach (var e in world.Enemies)
             {
+                if (e.Doll) continue;
                 if (!actors.TryGetValue(e.Id, out var actor))
                     actors[e.Id] = actor = AcquireActor(e.Def.Key);
                 actor.Frame = frame;
@@ -1348,7 +1376,7 @@ public partial class SplatScene : Node3D
                 shade.Ellipsoid(p + new Vector3(0.05f, 0.07f, 0.06f), new Vector3(0.16f, 0.004f, 0.14f) * size, new Color(0.16f, 0.17f, 0.30f, 0.9f));
                 // A thin hostile ring where it stands (icy when frozen) says whose side it is on without painting over the sculpture.
                 if (!e.Flying) ink.Ring(p + Vector3.Up * 0.075f, 0.21f * size, 0.007f, SplatLight.Ink(e.Frozen > 0 ? Ramp.Frost : Ramp.Blood, 0.62f), 14);
-                // True 3D sculpted ice crystal prison encasing Frozen enemies!
+                // A frozen foe stands in a cluster of ice.
                 actor.Ice.Visible = e.Frozen > 0;
                 if (e.Frozen > 0)
                 {
