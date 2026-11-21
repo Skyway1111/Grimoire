@@ -47,13 +47,13 @@ public partial class Main : Node
             (shot, shotAt) = (args[s + 1], float.Parse(args[s + 2], System.Globalization.CultureInfo.InvariantCulture));
             args = args[..s].Concat(args[(s + 3)..]).ToArray();
         }
-        if (args is ["--replay", var lv, var file]) Open(lv, Solution.Parse(Level.Load(lv), File.ReadAllText(file)));
+        if (args is ["--replay", var lv, var file]) Open(lv, Solution.Parse(Level.Load(lv), File.ReadAllText(Repo(file))));
         else if (args.Length >= 5 && args[0] == "--showcase")
         {
             Open(args[1]);
             var sel = args.Length > 5 && args[5] != "-" ? args[5].Split(',').Select(int.Parse).ToArray() : null;
             var cam = args.Length > 6 ? args[6].Split(',').Select(float.Parse).ToArray() : null;
-            play!.Showcase(Solution.Parse(Level.Load(args[1]), File.ReadAllText(args[2])), int.Parse(args[3]) - 1, double.Parse(args[4]),
+            play!.Showcase(Solution.Parse(Level.Load(args[1]), File.ReadAllText(Repo(args[2]))), int.Parse(args[3]) - 1, double.Parse(args[4]),
                 sel is [var x, var y] ? new Vector2I(x, y) : null, cam);
         }
         else if (args is ["--autoplay", var al, var plan]) { Open(al); autoplan = plan.Split(';').Select(x => x.Split(':')).ToList(); }
@@ -61,6 +61,9 @@ public partial class Main : Node
         else if (args is ["--gallery", var keys, ..]) ShowGallery(keys.Split(','), args.Length > 2 ? float.Parse(args[2]) : 0.3f, args.Length > 3 ? float.Parse(args[3]) : 0.35f, args.Length > 4 ? float.Parse(args[4]) : 0);
         else ShowTitle();
     }
+
+    /// A path as given, or else relative to the repository (Godot runs inside game/).
+    static string Repo(string path) => File.Exists(path) ? path : Path.Combine(ProjectSettings.GlobalizePath("res://"), "..", path);
 
     // --autoplay <level> "<step>;...", one step every tenth of a second through the real input path:
     // <digit>:<x>,<y> hotkey then click that pad, go (Space at 4x, then wait for the next prep), key:<Key>,
