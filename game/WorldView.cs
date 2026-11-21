@@ -23,7 +23,7 @@ public partial class WorldView : SplatScene
     readonly Dictionary<string, int> propCursors = [];
 
     int[] pads = [], gates = [];
-    int seedless;
+    int splashes;
     float clock, rumble, lastBeam;
     bool primed;
 
@@ -147,7 +147,7 @@ public partial class WorldView : SplatScene
                 FxKind.React => (Reaction)f.Arg is Reaction.Detonate or Reaction.Shatter ? 1.4f : 0.7f, FxKind.Death => 0.35f, _ => 0 };
             if (splash > 0)
                 for (int i = 0; i < 3; i++)
-                    Ripple((f.Kind == FxKind.Death ? to : from) + Radial(seedless++ * 2.4f) * (0.5f + 0.9f * i), splash / (1 + i));
+                    Ripple((f.Kind == FxKind.Death ? to : from) + Radial(splashes++ * 2.4f) * (0.5f + 0.9f * i), splash / (1 + i));
             int seed = unchecked(w.Tick * 73 + f.X1 + f.Y0);
             casts.Add(new Cast(f, from, to, born, life, seed, (socket?.Range ?? 1000) / (float)Content.Tile));
             Sound(f, pedestal);
@@ -211,7 +211,8 @@ public partial class WorldView : SplatScene
         FlushEffects();
     }
 
-    // Tile states as living ink lying on the stones: four lobes per tile so neighbours pool together.
+    // Tile states lie in the ground, not on it: water pools between the flagstones and mirrors the lights, ice sheets
+    // over them, scorch stains them. Each is a patch of lit dabs with its ramp's finish, plus what moves on it.
     void Surfaces()
     {
         for (int t = 0; t < level.Map.Length; t++)
@@ -219,29 +220,27 @@ public partial class WorldView : SplatScene
             var s = World?.Surf[t] ?? (level.Map[t] == Terrain.Spring ? Surface.Wet : Surface.Dry);
             if (s == Surface.Dry) continue;
             int left = World?.SurfT[t] ?? 0;
-            float cover = left > 0 ? Mathf.Min(2, 0.3f + left / 14f) : 2, time = GameClock;
-            var c = Tile(t) + Up(0.062f);
-            var ramp = s switch { Surface.Wet => Ramp.Water, Surface.Ice => Ramp.Ice, Surface.Ember => Ramp.Char, _ => Ramp.Mire };
-            float rim = s switch { Surface.Wet => 0.66f, Surface.Ice => 0.72f, Surface.Ember => 0.52f, _ => 0.70f };
-            float body = s switch { Surface.Wet => 0.30f, Surface.Ice => 0.42f, Surface.Ember => 0.16f, _ => 0.30f };
-            for (int q = 0; q < 4; q++)
+            float cover = left > 0 ? Mathf.Min(2, 0.3f + left / 14f) : 2, time = GameClock, full = Mathf.Min(1, cover);
+            var (ramp, sky, lift) = s switch {
+                Surface.Wet => (Ramp.Water, 0.2f, 0.02f), Surface.Ice => (Ramp.Ice, 0.5f, 0.03f),
+                Surface.Ember => (Ramp.Smoke, 0.1f, 0.016f), _ => (Ramp.Mire, 0.22f, 0.02f) };
+            var c = Tile(t) + Up(lift);
+            for (int q = 0; q < 9; q++)
             {
-                var o = new Vector3((q & 1) - 0.5f, 0, (q >> 1) - 0.5f) * 0.5f
-                    + new Vector3(H(t, q, 31) - 0.5f, 0, H(t, q, 37) - 0.5f) * 0.12f;
-                float wob = s is Surface.Wet or Surface.Mire ? 0.012f * Mathf.Sin(time * 1.7f + t + q * 1.9f) : 0;
-                float r = 0.215f + 0.03f * H(t, q, 41) + wob;
-                ink.Ellipsoid(c + o, new Vector3(r + 0.022f, 0.004f, r + 0.022f), I(ramp, rim, cover));
-                ink.Ellipsoid(c + o + Up(0.008f), new Vector3(r, 0.004f, r), I(ramp, body, cover));
+                var o = new Vector3(q % 3 - 1 + H(t, q, 31) - 0.5f, 0, q / 3 - 1 + H(t, q, 37) - 0.5f) * 0.3f;
+                float wob = s is Surface.Wet or Surface.Mire ? 0.01f * Mathf.Sin(time * 1.7f + t + q * 1.9f) : 0;
+                float r = (0.19f + 0.05f * H(t, q, 41) + wob) * full;
+                ink.Ellipsoid(c + o + Up(0.004f * H(t, q, 43)), new Vector3(r, 0.006f, r), SplatLight.Lit(ramp, sky + 0.08f * H(t, q, 45)));
             }
-            var top = c + Up(0.02f);
+            var top = c + Up(0.014f);
             switch (s)
             {
                 case Surface.Wet:
-                    for (int i = 0; i < 3; i++)
+                    // A ring now and then, where a drop lands.
+                    for (int i = 0; i < 2; i++)
                     {
-                        float k = Mathf.PosMod(time * 0.35f + H(t, i, 5), 1);
-                        var g = top + new Vector3(H(t, i, 7) - 0.5f, 0, H(t, i, 9) - 0.5f) * 0.7f;
-                        ink.Stroke(g - Vector3.Right * 0.07f, g + Vector3.Right * 0.07f, 0.008f, I(ramp, 0.78f + 0.2f * Mathf.Sin(k * Mathf.Pi), 2 * Mathf.Sin(k * Mathf.Pi)));
+                        float k = Mathf.PosMod(time * 0.45f + H(t, i, 5), 1);
+                        Ring(top + new Vector3(H(t, i, 7) - 0.5f, 0, H(t, i, 9) - 0.5f) * 0.6f, 0.03f + 0.16f * k, 0.004f, I(ramp, 0.8f, 1.4f * (1 - k) * full), 10);
                     }
                     break;
                 case Surface.Ice:
@@ -249,8 +248,8 @@ public partial class WorldView : SplatScene
                     {
                         var g = top + new Vector3(H(t, i, 5) - 0.5f, 0, H(t, i, 7) - 0.5f) * 0.8f;
                         var d = Radial(H(t, i, 9) * Mathf.Tau) * (0.10f + 0.14f * H(t, i, 11));
-                        ink.Stroke(g - d, g + d, 0.007f, I(Ramp.Frost, 0.9f, cover));
-                        if (i < 3) ink.Stroke(g, g + Up(0.07f + 0.10f * H(t, i, 13)) + d * 0.3f, 0.016f, I(Ramp.Frost, 0.6f + 0.3f * H(t, i, 15), cover));
+                        ink.Stroke(g - d, g + d, 0.006f, I(Ramp.Frost, 0.9f, cover));
+                        if (i < 3) ink.Stroke(g, g + Up(0.07f + 0.10f * H(t, i, 13)) + d * 0.3f, 0.016f, SplatLight.Lit(Ramp.Ice, 0.6f));
                     }
                     break;
                 case Surface.Ember:
@@ -546,16 +545,27 @@ public partial class WorldView : SplatScene
         switch (f.Kind)
         {
             case FxKind.Bolt or FxKind.Arc:
-                Lightning(a, b, seed + (int)(k * 5) * 17, fade);
-                AddLight(a.Lerp(b, 0.65f), 5.0f, SchoolLight(School.Storm), 1.85f * fade, 12.0f);
-                light.Dot(b, 0.20f * fade, new Color(0.7f, 0.6f, 1.2f, 0.5f * fade));
-                Burst(b, Ramp.Storm, k, seed, 7, 0.6f, 0.012f);
+                // The bolt restrikes down a new path several times as it dies; each strike flashes the stone and water about it.
+                // A chained arc is a lesser thing than the bolt that began it.
+                int strike = (int)(k * 6);
+                bool bolt = f.Kind == FxKind.Bolt;
+                float flash = fade * (0.5f + 0.5f * H(strike, seed, 5));
+                Lightning(a, b, seed + strike * 17, fade, bolt ? 1 : 0.6f);
+                AddLight(b + Up(0.3f), bolt ? 6.0f : 3.2f, SchoolLight(School.Storm), (bolt ? 2.4f : 1.1f) * flash, bolt ? 12.0f : 4.0f);
+                if (bolt)
+                {
+                    AddLight(a, 3.5f, SchoolLight(School.Storm), 1.3f * flash, 6.0f);
+                    Ring(b with { Y = 0.075f }, 0.12f + 0.5f * k, 0.010f, I(Ramp.Storm, 0.9f, 2 * fade), 20);
+                }
+                light.Dot(b, (bolt ? 0.30f : 0.18f) * fade, new Color(0.7f, 0.6f, 1.2f, 0.5f * flash));
+                Burst(b, Ramp.Storm, k, seed, bolt ? 9 : 4, 0.7f, 0.012f);
                 break;
 
             case FxKind.Beam:
                 AddLight(b, 4.8f, SchoolLight(School.Astral), 1.45f * fade, 10.0f);
                 Heat(b, 0.55f, 0.7f * fade);
                 float girth = 0.020f + f.Arg * 0.0022f;
+                light.Stroke(a, b, girth * 5, new Color(1.0f, 0.72f, 0.22f, 0.20f * fade));
                 ink.Stroke(a, b, girth * 2.1f, I(Ramp.Astral, 0.55f, 0.7f * fade));
                 ink.Stroke(a, b, girth, I(Ramp.Astral, 0.99f, 2 * fade));
                 var beamDir = (b - a).Normalized();
@@ -594,18 +604,39 @@ public partial class WorldView : SplatScene
                 float halfAngle = Mathf.Acos(Mathf.Sqrt(Content.ConeCosSqPct / 100f));
                 AddLight(a + dir * (range * 0.55f), range * 2.1f, new Color(1.2f, 0.44f, 0.08f), 1.65f * fade, 11.0f);
                 Heat(a + dir * (range * 0.55f) + Up(0.3f), range * 0.9f, 1.1f * fade);
-                for (int i = 0; i < 90; i++)
+                // Three fires in one breath: tongues of the hottest flame drawn out along their flight, the rolling body
+                // that cools from yellow to red, and smoke that curls up and aside as it leaves the heat.
+                for (int i = 0; i < 110; i++)
                 {
                     float u = k * 1.25f - H(i, seed, 2) * 0.42f;
                     if (u is < 0 or > 1) continue;
                     var aim = dir.Rotated(Vector3.Up, (H(i, seed, 1) * 2 - 1) * halfAngle);
                     float curl = Mathf.Sin(u * 9 + i) * 0.10f * u;
                     var p = a + aim * (u * range) + Up(-0.95f * u * (1 - 0.45f * u) + curl + 0.30f * u * u * H(i, seed, 4));
-                    bool smoke = u > 0.72f && i % 3 == 0;
-                    float size = (0.035f + 0.085f * Mathf.Sin(Mathf.Pi * Mathf.Min(1, u * 1.4f))) * (0.7f + 0.6f * H(i, seed, 5));
-                    ink.Ellipsoid(p, new Vector3(size, size * 1.25f, size), smoke ? I(Ramp.Smoke, 0.7f, 4.8f * (1 - u))
-                        : I(Ramp.Flame, 1.02f - 0.92f * u - 0.12f * H(i, seed, 6)));
+                    float swell = Mathf.Sin(Mathf.Pi * Mathf.Min(1, u * 1.4f)), size = (0.035f + 0.085f * swell) * (0.7f + 0.6f * H(i, seed, 5));
+                    switch (i % 5)
+                    {
+                        case 0 when u > 0.55f:
+                            var drift = Up(0.6f * (u - 0.55f) + 0.1f * Mathf.Sin(u * 14 + i)) + aim.Cross(Vector3.Up) * (0.18f * Mathf.Sin(u * 11 + i * 2));
+                            ink.Dot(p + drift, size * 1.3f, I(Ramp.Smoke, 0.75f - 0.5f * u, 1.6f * (1 - u)));
+                            break;
+                        case 1:
+                            ink.Stroke(p - aim * (0.10f + 0.12f * swell), p + aim * 0.06f, size * 0.42f, I(Ramp.Flame, 1.0f - 0.55f * u));
+                            break;
+                        default:
+                            ink.Ellipsoid(p, new Vector3(size, size * 1.25f, size), I(Ramp.Flame, 0.9f - 0.85f * u - 0.12f * H(i, seed, 6), 2 - 1.1f * u));
+                            break;
+                    }
                 }
+                // Embers thrown clear, rising on the heat.
+                for (int i = 0; i < 16; i++)
+                {
+                    float u = Mathf.PosMod(k * 1.1f + H(i, seed, 11), 1);
+                    var e = a + dir.Rotated(Vector3.Up, (H(i, seed, 12) * 2 - 1) * halfAngle * 1.2f) * (range * (0.4f + 0.7f * u))
+                        + Up(-0.5f + 1.3f * u * u + 0.1f * Mathf.Sin(u * 20 + i));
+                    ink.Stroke(e, e + Up(0.07f) + dir * 0.03f, 0.008f, I(Ramp.Flame, 0.95f - 0.5f * u, 2 * (1 - u) * fade));
+                }
+                light.Ellipsoid(a + dir * (range * 0.5f) + Up(-0.3f), new Vector3(range * 0.45f, 0.3f, range * 0.45f), new Color(1.2f, 0.4f, 0.06f, 0.10f * fade));
                 break;
 
             case FxKind.Nova:
@@ -621,6 +652,14 @@ public partial class WorldView : SplatScene
                 {
                     float ang = i * Mathf.Pi / 4 + seed * 0.3f;
                     PlaceProp("ice_shard", a + Radial(ang) * (nr * 0.85f), new Vector3(0.25f, ang, 0), Vector3.One * (0.85f * Mathf.Sin(k * Mathf.Pi)));
+                }
+                // Rime races out over the ground under the ring, and the air glitters with it.
+                for (int i = 0; i < 14; i++)
+                {
+                    var at = a + Radial(i * 2.4f + seed) * (nr * (0.3f + 0.6f * H(i, seed, 5)));
+                    ink.Ellipsoid(at with { Y = 0.03f }, new Vector3(0.17f, 0.005f, 0.17f) * fade, SplatLight.Lit(Ramp.Ice, 0.5f));
+                    if (H(i, seed + (int)(GameClock * 14), 6) > 0.55f)
+                        ink.Dot(at + Up(0.05f + 0.5f * H(i, seed, 7)), 0.011f, I(Ramp.Frost, 0.99f, 2 * fade));
                 }
                 Burst(a, Ramp.Frost, k, seed, 22, range * 0.82f);
                 break;
@@ -649,6 +688,9 @@ public partial class WorldView : SplatScene
                 var es = f.Kind switch { FxKind.Splash => School.Tide, FxKind.Mire => School.Blight, FxKind.Pulse => School.Time, _ => School.Force };
                 float r = f.Arg / (float)Content.Tile, grow = f.Kind == FxKind.Collapse ? fade : 0.16f + 0.84f * Mathf.Sqrt(k);
                 AddLight(a + Up(0.3f), r * 2.0f + 1.5f, SchoolLight(es), 1.25f * fade, 9.0f);
+                // A sheet of water (or mire) thrown flat across the stones before it settles into them.
+                if (f.Kind is FxKind.Splash or FxKind.Mire)
+                    ink.Ellipsoid(a with { Y = 0.02f }, new Vector3(r * grow, 0.006f, r * grow) * 0.85f * fade, SplatLight.Lit(f.Kind == FxKind.Splash ? Ramp.Water : Ramp.Mire, 0.24f));
                 Ring(a, r * grow, 0.022f, I(es, 0.95f - 0.4f * k, 2 * fade), 40);
                 Ring(a, r * grow * 0.8f, 0.012f, I(es, 0.7f, 1.2f * fade), 28, 2);
                 if (f.Kind is FxKind.Pulse or FxKind.Collapse)
@@ -693,11 +735,16 @@ public partial class WorldView : SplatScene
                         for (int i = 0; i < 40; i++)
                         {
                             var o = (Radial(i * 2.4f + seed) * (0.3f + 0.7f * H(i, seed, 1)) + Up(H(i, seed, 2) * 0.9f)) * (1.1f * Mathf.Sqrt(k));
-                            bool smoke = k > 0.45f && i % 2 == 0;
+                            // Fire that has cooled to red is already smoke.
+                            float heat = 1.05f - 1.1f * k - 0.2f * H(i, seed, 4);
+                            bool smoke = k > 0.45f && i % 2 == 0 || heat < 0.32f;
                             ink.Dot(a + o + Up(0.3f * k), 0.14f * (0.5f + H(i, seed, 3)) * (0.4f + 0.9f * Mathf.Sin(Mathf.Pi * Mathf.Min(1, k * 1.3f))),
-                                smoke ? I(Ramp.Smoke, 0.8f - 0.5f * k, 2 * fade) : I(Ramp.Flame, 1.05f - 1.1f * k - 0.2f * H(i, seed, 4), 2 * Mathf.Min(1, fade * 2)));
+                                smoke ? I(Ramp.Smoke, 0.8f - 0.5f * k, 2 * fade) : I(Ramp.Flame, heat, 2 * Mathf.Min(1, fade * 2)));
                         }
                         Ring(a, 0.25f + k * 1.65f, 0.03f * fade, I(Ramp.Flame, 0.9f, 2 * fade), 44);
+                        // The blast scorches the ground it stood on; its light hangs in the air a moment longer.
+                        ink.Ellipsoid(a with { Y = 0.018f }, new Vector3(1, 0.005f, 1) * (0.9f * Mathf.Min(1, k * 4)), SplatLight.Lit(Ramp.Smoke, 0.08f));
+                        light.Dot(a + Up(0.5f), 0.9f * Mathf.Sin(Mathf.Pi * Mathf.Min(1, k * 1.6f)), new Color(1.3f, 0.42f, 0.06f, 0.3f * fade));
                         Burst(a, Ramp.Flame, k, seed, 24, 1.75f, 0.022f);
                         break;
                     default:
@@ -723,20 +770,28 @@ public partial class WorldView : SplatScene
         }
     }
 
-    // A jagged white-hot core in a violet sheath, forking as it goes.
-    void Lightning(Vector3 a, Vector3 b, int seed, float fade)
+    // A bolt is a fractal path pinned at both ends: white-hot core in a violet sheath, a breath of glow around the
+    // trunk, forks that leave where it kinks, thin out and die short of the ground.
+    void Lightning(Vector3 a, Vector3 b, int seed, float fade, float girth = 1)
     {
-        int steps = Math.Clamp((int)(a.DistanceTo(b) * 5.5f), 5, 28);
-        var prev = a;
-        for (int i = 1; i <= steps; i++)
+        int n = girth > 0.7f ? 16 : 8;
+        Span<Vector3> path = stackalloc Vector3[n + 1];
+        path[0] = a;
+        path[n] = b;
+        float sway = a.DistanceTo(b) * 0.2f;
+        for (int stride = n; stride > 1; stride /= 2, sway *= 0.55f)
+            for (int i = stride / 2; i < n; i += stride)
+                path[i] = (path[i - stride / 2] + path[i + stride / 2]) * 0.5f + new Vector3(H(i, seed, 1) - 0.5f, H(i, seed, 2) - 0.5f, H(i, seed, 3) - 0.5f) * sway;
+        for (int i = 0; i < n; i++)
         {
-            var p = a.Lerp(b, i / (float)steps);
-            var branch = Radial(H(i, seed, 1) * Mathf.Tau) * 0.20f + Up((H(i, seed, 3) - 0.5f) * 0.30f);
-            if (i < steps) p += branch;
-            ink.Stroke(prev, p, 0.034f, I(Ramp.Storm, 0.62f, 0.9f * fade));
-            ink.Stroke(prev, p, 0.014f, I(Ramp.Storm, 0.99f, 2 * fade));
-            if (i % 3 == 1) ink.Stroke(p, p + branch * 1.7f + Up(-0.1f), 0.008f, I(Ramp.Storm, 0.85f, 2 * fade));
-            prev = p;
+            ink.Stroke(path[i], path[i + 1], 0.040f * girth, I(Ramp.Storm, 0.55f, 0.8f * fade));
+            ink.Stroke(path[i], path[i + 1], 0.015f * girth, I(Ramp.Storm, 0.99f, 2 * fade));
+            if (girth == 1 && i % 4 == 0) light.Stroke(path[i], path[i + 4], 0.13f, new Color(0.55f, 0.42f, 1.2f, 0.22f * fade));
+            if (girth > 0.7f && H(i, seed, 7) > 0.74f)
+            {
+                var onward = (path[i + 1] - path[i]).Normalized() + new Vector3(H(i, seed, 8) - 0.5f, -0.25f, H(i, seed, 9) - 0.5f) * 1.6f;
+                Lightning(path[i], path[i] + onward * (0.35f + 0.5f * H(i, seed, 10)) * girth, seed + i * 31, fade, girth * 0.5f);
+            }
         }
     }
 

@@ -137,12 +137,14 @@ void fragment() {
 	float veil = 1.0;
 	if (u_mist > 0.0) {
 		float top = u_water + 3.2;
-		float enter = ray.y < -1e-4 ? clamp((top - origin.y) / ray.y, 0.0, reach) : 0.0, span = reach - enter;
+		// (A ray that skims the water runs on to the far plane: the air it counts ends 40 past where it enters.)
+		float enter = ray.y < -1e-4 ? clamp((top - origin.y) / ray.y, 0.0, reach) : 0.0, span = min(reach - enter, 40.0);
 		vec3 from = origin + ray * enter;
-		float ea = exp(-(from.y - u_water) / MIST_DEEP), eb = exp(-max(hit.y - u_water, 0.0) / MIST_DEEP), fall = hit.y - from.y;
+		vec3 end = from + ray * span;
+		float ea = exp(-(from.y - u_water) / MIST_DEEP), eb = exp(-max(end.y - u_water, 0.0) / MIST_DEEP), fall = end.y - from.y;
 		float column = abs(fall) > 1e-3 ? span * MIST_DEEP * (ea - eb) / fall : span * ea;
 		// Drifting banks: thicker here, torn open there, read where the ray sinks into the mist.
-		vec3 low = hit + ray * min(0.0, (hit.y - u_water - MIST_DEEP) / max(-ray.y, 0.05));
+		vec3 low = end + ray * min(0.0, (end.y - u_water - MIST_DEEP) / max(-ray.y, 0.05));
 		float banks = noise(low.xz * 0.42 + vec2(TIME * 0.035, -TIME * 0.021)) * noise(low.xz * 1.1 - vec2(TIME * 0.05, TIME * 0.03));
 		float offshore = smoothstep(0.75, 1.5, length((low.xz - u_island.xy) * u_island.zw));
 		float thick = column * u_mist * (0.25 + 2.6 * banks + 1.2 * offshore);
@@ -160,7 +162,9 @@ void fragment() {
 		air += moon * (shafts * pace * 0.011 * toward * u_mist);
 		air += vec3(0.008, 0.019, 0.030) * (1.0 - exp(-thick * 0.42));
 
-		// Every light glows in the air around it, as far as the scene behind lets the eye see into it.
+		// Every light glows in the air around it, as far as the scene behind lets the eye see into it. A crowd of
+		// lights thickens the glow toward a ceiling rather than whiting the frame out.
+		vec3 glows = vec3(0.0);
 		for (int i = 0; i < u_light_count; i++) {
 			vec3 to = u_light_pos[i].xyz - origin;
 			float along = dot(to, ray), radius = 0.9 / u_light_pos[i].w, off2 = dot(to, to) - along * along;
@@ -168,9 +172,10 @@ void fragment() {
 				float off = sqrt(off2 + 0.006), window = 1.0 - off2 / (radius * radius);
 				float glow = (atan((reach - along) / off) - atan(-along / off)) / off;
 				float damp = 0.35 + exp(-max(u_light_pos[i].y - u_water, 0.0) / 0.9);
-				air += u_light_col[i].rgb * (u_light_col[i].a * glow * window * window * damp * 0.0085 * u_mist);
+				glows += u_light_col[i].rgb * (u_light_col[i].a * glow * window * window * damp * 0.0085 * u_mist);
 			}
 		}
+		air += glows / (1.0 + 2.2 * max(glows.r, max(glows.g, glows.b)));
 	}
 	col = col * veil + air;
 	if (debug == 2) col = air;

@@ -1,8 +1,9 @@
 using System;
+using System.Collections.Generic;
 using Godot;
 
 /// Effect ramps, dark to white-hot. The first ten follow School order.
-public enum Ramp { Flame, Tide, Storm, Frost, Iron, Blight, Force, Link, Time, Astral, Smoke, Steam, Shade, Rift, Blood, Soul, Water, Ice, Char, Mire }
+public enum Ramp { Flame, Tide, Storm, Frost, Iron, Blight, Force, Link, Time, Astral, Smoke, Steam, Shade, Rift, Blood, Soul, Water, Ice, Mire }
 
 // 3D Gaussian splats rebuilt every frame and drawn in one batch. Solid batches are opaque, depth-written effect
 // particles colored by Ink(); the other kind is additive light.
@@ -28,14 +29,24 @@ public partial class SplatLight : MultiMeshInstance3D
         ["0a2440", "144a78", "2478aa", "42a8d0", "7ad2e8", "b8f0f8", "f0ffff"],
         ["04141e", "072430", "0a3744", "0f4f5c", "187078", "2c9896", "5cc4b6", "a8ecd8"],
         ["10283c", "1c4460", "2e6688", "4a8eb0", "74b6d4", "a6d8ec", "d6f2fa", "ffffff"],
-        ["050406", "0c090a", "17100e", "241512", "5a1a0c", "a8340e", "f06a1a", "ffc04a"],
         ["060a06", "0c160a", "142410", "1e3814", "2c501a", "4a7a22", "86b83a", "d2f070"],
     ];
     public static int FirstRow;
 
     /// Solid-batch color: ramp position t (0 dark .. 1 hottest); cover 1 is opaque, below 1 stipples, 2 hardens the rim.
     public static Color Ink(Ramp ramp, float t, float cover = 1) =>
-        new(FirstRow + (int)ramp + 256 * (ramp is Ramp.Smoke or Ramp.Steam ? 5 : ramp is Ramp.Shade or Ramp.Water or Ramp.Mire or Ramp.Ice or Ramp.Char ? 6 : 4), Mathf.Clamp(t, 0, 0.999f), cover * 0.5f);
+        new(FirstRow + (int)ramp + 256 * (ramp is Ramp.Smoke or Ramp.Steam ? 5 : ramp is Ramp.Shade or Ramp.Water or Ramp.Mire or Ramp.Ice ? 6 : 4), Mathf.Clamp(t, 0, 0.999f), cover * 0.5f);
+
+    /// Solid-batch color for a lit dab lying face up (a puddle, an ice sheet, a scorch): it takes the scene's light and its
+    /// ramp's finish as the sculptures do. sky is its share of sky light.
+    public static Color Lit(Ramp ramp, float sky) => new(FirstRow + (int)ramp, (int)(Mathf.Clamp(sky, 0, 1) * 127.99f) + 128 * 15, 0, 0);
+
+    /// Finishes of the effect ramps that take light: (specular, gloss, anisotropy, fresnel), (sheen, translucency, metal, facet).
+    public static readonly Dictionary<Ramp, (Color, Color)> Finishes = new() {
+        [Ramp.Water] = (new(0.45f, 0.62f, 0, 0.9f), new(0, 0, 0, 0)),
+        [Ramp.Mire] = (new(0.3f, 0.55f, 0, 0.5f), new(0, 0, 0, 0)),
+        [Ramp.Ice] = (new(0.9f, 0.9f, 0, 0.6f), new(0, 0.6f, 0.3f, 0.8f)),
+    };
 
     /// Dust that shows only where moonlight reaches it.
     public static Color Mote(float t, float cover = 1) => new(FirstRow + (int)Ramp.Soul + 256 * 7, Mathf.Clamp(t, 0, 0.999f), cover * 0.5f);

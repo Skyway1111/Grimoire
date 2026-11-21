@@ -39,9 +39,11 @@ godot --path game -- --autoplay 1-1 "key:G;tap:882,194;at:300,330"       # also 
 
 ## Splat art
 
-The world renders on an art grid of about 1000 rows, each art pixel a whole number of screen pixels, enlarged with nearest filtering. Every splat stores its material ramp and baked light. `gaussian.gdshader` moves that light along the ramp for night, lanterns, and spells, then picks the ramp color with an ordered dither. `ink_post.gdshader` draws one-pixel contours. Terrain is drawn in culled 4×4-tile chunks.
+Everything in the 3D view is Gaussian splats, drawn opaque with depth at up to 2160 rows through AgX. Each splat stores its material ramp, sky light, openness and surface normal from the bake; `gaussian.gdshader` lights it per splat with the moon, lanterns and up to 16 spell lights, walks it along its ramp, and adds what its ramp's finish allows (`FINISH` in `bake.cjs`: forged iron, gilt, wet stone, velvet, crystal...). Only light sources exceed the glow threshold.
 
-Everything that moves is splats too, rebuilt each frame in three `SplatLight` batches: `ink` (opaque, ramp-colored particles through the same shader as the world: spells, portals, tile states, motes), `light` (additive glow), and `shade` (multiplied shadow). Effect ramps live in `SplatLight.Ramps`.
+One world, three views: the main camera, a mirror camera under the water plane (what `water.gdshader` reflects), and the moon's depth of whatever moves. Moon shadows on the land are cast once per map on the CPU. Splats stow their normal in the low bits of the color buffer; `ink_post.gdshader` reads it back for contours and adds mist, light scattering, moon shafts, heat shimmer and depth of field. Terrain is drawn in culled 4×4-tile chunks.
+
+Everything that moves is splats too, rebuilt each frame in three `SplatLight` batches: `ink` (particles through the same shader as the world: `Ink` unlit, `Lit` taking the scene's light), `light` (additive glow), and `shade` (multiplied shadow). Effect ramps live in `SplatLight.Ramps`.
 
 Sculptures live in `art/`: `terrain`, `flora`, `landmarks`, `towers`, and `actors`, with shared ramps and the baker in `bake.cjs`. The game reads `game/splats/catalog.splat` at startup, so a re-bake needs no C# build. Exports must include `*.splat` as a non-resource file.
 
@@ -52,6 +54,8 @@ node art/bake.cjs                                      # INK_OUT=<file> writes e
 godot --path game -- --gallery hollow,king 0.3 0.35    # keys in a row under game light; yaw, pitch[, span]
 godot --path game -- --catalog <file> ...              # play with another catalog
 godot --path game -- ... --shot out.png 5              # any mode: save the window after 5 s, print frame and GPU time
+godot --path game -- ... --rows 1440 --fov 0           # any mode: render rows (default 2160); lens in degrees (default 24, 0 = orthographic)
+godot --path game -- ... --debug 1                     # any mode: 1 surface normals, 2 the air alone
 ```
 
 Gallery keys are bake names, school names (a tinted crest), or `tower_<school>`.

@@ -14,8 +14,8 @@ uniform vec4 u_light_pos[16]; // xyz = world pos, w = 1 / radius
 uniform vec4 u_light_col[16]; // rgb = linear color, a = intensity
 uniform int u_light_count = 0;
 uniform vec4 u_island = vec4(11.0, 6.5, 0.09, 0.15); // xz center, 1 / radii: darkness gathers outside
-uniform float u_ambient = 0.62; // gain on the baked sky light
-uniform float u_moon = 0.40;    // ramp a surface facing the moon gains
+uniform float u_ambient = 0.54; // gain on the baked sky light
+uniform float u_moon = 0.52;    // ramp a surface facing the moon gains
 uniform float u_grain = 0.5;    // ramp stops of per-splat variation
 uniform vec3 u_lamp = vec3(1.0, 0.52, 0.18);
 uniform vec3 u_bounce = vec3(0.25, 0.85, 1.0);
@@ -140,7 +140,11 @@ void vertex() {
 			// Heat takes its hue from the ramp's saturated middle: the pale top stops would bloom milky.
 			vec3 hue = ramp(row, min(COLOR.g, 0.6));
 			dab = kind == FX || kind == MOTE ? emit(mix(c, hue * (v / max(peak(hue), 1e-4)), 0.75), 0.85 + 2.4 * v * v * v) : c;
-			if (kind == MOTE) dab *= moonlit(world, vec3(0.0), seed) * 0.5;
+			if (kind == MOTE) {
+				float seen = moonlit(world, vec3(0.0), seed);
+				dab *= seen * 0.5;
+				if (seen < 0.2) VERTEX = vec3(0.0, 0.0, 100.0);
+			}
 			soft = vec2(COLOR.b * 2.0, kind == FLAT ? 0.0 : 0.11);
 			code = SOFT;
 		} else if (kind == GLOW) {
@@ -164,7 +168,9 @@ void vertex() {
 			// Sky and moon.
 			float nl = dot(n, u_moon_dir), moon = clamp((nl + wrap) / (1.0 + wrap), 0.0, 1.0) * reach * u_moon;
 			if (moon > 0.0) moon *= (land ? INSTANCE_CUSTOM.z : moonlit(world, n, seed)) * clear_of_movers(world, n);
-			float t = (float(lg & 127) / 127.0 * u_ambient + moon) * (1.0 - dark);
+			// Standing water has no color of its own to light up: it stays dark and only mirrors.
+			float matte = 1.0 - 0.85 * smoothstep(0.7, 0.9, fa.a);
+			float t = (float(lg & 127) / 127.0 * u_ambient + moon * matte) * (1.0 - dark);
 			glint += MOONLIGHT * shine(ns, across, normalize(u_moon_dir + eye), gloss, fa.z) * step(0.0, nl) * moon * 1.6;
 
 			// Baked lantern and water bounce, then whatever is casting right now.
@@ -183,7 +189,8 @@ void vertex() {
 					glint += u_light_col[i].rgb * (fall * step(0.0, nd) * shine(ns, across, normalize(l + eye), gloss, fa.z));
 				}
 			}
-			t += gain * 0.55;
+			// Many lights crowd toward a ceiling instead of bleaching the ramp.
+			t += (1.0 - exp(-gain * 0.9)) * 0.62 * matte;
 			hue /= max(peak(hue), 1e-4);
 
 			// The nap of moss and cloth brightens toward the silhouette; wet and polished things mirror the horizon there.

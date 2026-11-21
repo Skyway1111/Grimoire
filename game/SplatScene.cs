@@ -180,7 +180,6 @@ public partial class SplatScene : Node3D
         waterMat?.SetShaderParameter("u_now", now);
     }
 
-    static Color[][] ramps = [];
     public static string CatalogPath = "res://splats/catalog.splat";
 
     static void LoadCatalog()
@@ -199,21 +198,24 @@ public partial class SplatScene : Node3D
         using var reader = new BinaryReader(unpacked);
         if (reader.ReadUInt32() != 0x334b4e49) throw new InvalidDataException("Splat catalog is not INK3: run node art/bake.cjs");
         SplatLight.FirstRow = reader.ReadByte();
-        ramps = new Color[SplatLight.FirstRow + SplatLight.Ramps.Length][];
-        var image = Image.CreateEmpty(8, ramps.Length, false, Image.Format.Rgba8);
+        int rows = SplatLight.FirstRow + SplatLight.Ramps.Length;
+        var image = Image.CreateEmpty(8, rows, false, Image.Format.Rgba8);
         // Two texels per row: (specular, gloss, anisotropy, fresnel), (sheen, translucency, metal, facet).
-        var finishes = Image.CreateEmpty(2, ramps.Length, false, Image.Format.Rgba8);
-        for (int r = 0; r < ramps.Length; r++)
+        var finishes = Image.CreateEmpty(2, rows, false, Image.Format.Rgba8);
+        for (int r = 0; r < rows; r++)
         {
             var fx = r < SplatLight.FirstRow ? null : SplatLight.Ramps[r - SplatLight.FirstRow];
             int length = fx?.Length ?? reader.ReadByte();
             if (fx == null)
                 for (int k = 0; k < 2; k++) finishes.SetPixel(k, r, Color.Color8(reader.ReadByte(), reader.ReadByte(), reader.ReadByte(), reader.ReadByte()));
-            ramps[r] = new Color[length];
+            else if (SplatLight.Finishes.TryGetValue((Ramp)(r - SplatLight.FirstRow), out var finish))
+            {
+                finishes.SetPixel(0, r, finish.Item1);
+                finishes.SetPixel(1, r, finish.Item2);
+            }
             for (int k = 0; k < length; k++)
             {
                 var c = fx != null ? new Color(fx[k]) : Color.Color8(reader.ReadByte(), reader.ReadByte(), reader.ReadByte());
-                ramps[r][k] = c;
                 image.SetPixel(k, r, c with { A = length * 16 / 255f });
             }
         }
@@ -1146,6 +1148,7 @@ public partial class SplatScene : Node3D
         }
         var root = new Node3D();
         var model = Model(key, true);
+        model.SetInstanceShaderParameter("rim", new Color(1.2f, 0.16f, 0.10f, 0.45f));
         var ice = Model("ice_shard");
         ice.SetInstanceShaderParameter("tint", Pal.Of(School.Frost, 2));
         ice.Hide();
@@ -1229,6 +1232,8 @@ public partial class SplatScene : Node3D
                     e.Blighted > 0 ? new Color("b9cd81") : e.Chill > 0 ? new Color("bcdbfa") : Colors.White;
                 if (actor.Tint != tint)
                 {
+                    // Light caught on the silhouette says whose side it is on: ember red, or ice once frozen.
+                    actor.Model.SetInstanceShaderParameter("rim", e.Frozen > 0 ? new Color(0.35f, 0.8f, 1.2f, 0.55f) : new Color(1.2f, 0.16f, 0.10f, 0.45f));
                     actor.Model.SetInstanceShaderParameter("tint", tint);
                     actor.Tint = tint;
                 }
