@@ -46,7 +46,7 @@ public partial class SplatScene : Node3D
         foreach (var (node, levels) in detailed) node.Multimesh = levels[detail];
     }
     static ArrayMesh? splatMesh;
-    static ShaderMaterial gaussian = null!, radiance = null!, umbra = null!, inkPost = null!, irisMaterial = null!, displayMat = null!;
+    static ShaderMaterial gaussian = null!, radiance = null!, umbra = null!, aura = null!, inkPost = null!, irisMaterial = null!, displayMat = null!;
     const string Assets = "res://splats/";
 
     // One triangle with inradius 0.5 per splat: at art resolution vertices cost more than the corner fragments it wastes.
@@ -129,6 +129,14 @@ public partial class SplatScene : Node3D
     readonly record struct Splat(Transform3D Transform, Vector3 Normal, int Row, int Kind, float Light, float Open, float Bend, Vector3 Slope, float Lamp = 0, float Bounce = 0, float Moon = 1, bool Paved = false);
     const int Solid = 0, Foliage = 1, Glow = 3;
     static readonly Color HostileRim = new(0.85f, 0.15f, 0.07f, 0.17f), FrozenRim = new(0.27f, 0.65f, 0.94f, 0.30f);
+    const float CrestAura = 0.7f, FoeAura = 0.6f;
+
+    /// A soft glow of the color's hue around the model's silhouette; its alpha is the strength.
+    static void Aura(GeometryInstance3D model, Color glow)
+    {
+        model.MaterialOverlay = aura;
+        model.SetInstanceShaderParameter("aura", glow);
+    }
     readonly Dictionary<int, Node3D> walls = [];
     readonly Dictionary<int, Pedestal> sockets = [];
     readonly Dictionary<int, Actor> actors = [];
@@ -242,6 +250,7 @@ public partial class SplatScene : Node3D
         irisMaterial.SetShaderParameter("cloud", mineral);
         radiance = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "radiance.gdshader"), RenderPriority = 5 };
         umbra = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "shade.gdshader"), RenderPriority = 1 };
+        aura = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "aura.gdshader"), RenderPriority = 2 };
         inkPost = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "ink_post.gdshader"), RenderPriority = -10 };
         inkPost.SetShaderParameter("debug", Debug);
         var bytes = Godot.FileAccess.GetFileAsBytes(CatalogPath);
@@ -1097,7 +1106,7 @@ public partial class SplatScene : Node3D
             root.span = 2.05f; root.zoom = root.targetZoom = 1;
             root.pitch = root.targetPitch = 0.05f;
             root.FrameCamera();
-            Focus(root, spell, 1);
+            Focus(root, spell, 1).MaterialOverlay = null; // the icon is the crest alone, without its aura
             root.Moonlight(root, [new List<Splat>()], new Aabb(new Vector3(-2, -2, -2), new Vector3(4, 4, 4)));
             root.ClearLights();
             root.AddLight(new Vector3(-0.9f, 1.0f, 1.5f), 4.5f, new Color(1.0f, 0.82f, 0.58f), 0.95f);
@@ -1205,6 +1214,7 @@ public partial class SplatScene : Node3D
         var model = Model(spell.Key());
         model.Scale = Vector3.One * size;
         model.SetInstanceShaderParameter("tint", Pal.Of(school, 1).Lerp(Pal.Of(school, 2), 0.72f));
+        Aura(model, Pal.Of(school, 2).SrgbToLinear() with { A = CrestAura });
         parent.AddChild(model);
         return model;
     }
@@ -1301,6 +1311,7 @@ public partial class SplatScene : Node3D
         var root = new Node3D();
         var model = Model(key, true);
         model.SetInstanceShaderParameter("rim", HostileRim);
+        Aura(model, HostileRim with { A = FoeAura });
         var ice = Model("ice_shard");
         ice.SetInstanceShaderParameter("tint", Pal.Of(School.Frost, 2));
         ice.Hide();
@@ -1388,8 +1399,10 @@ public partial class SplatScene : Node3D
                     e.Blighted > 0 ? new Color("b9cd81") : e.Chill > 0 ? new Color("bcdbfa") : Colors.White;
                 if (actor.Tint != tint)
                 {
-                    // Light caught on the silhouette says whose side it is on: ember red, or ice once frozen.
-                    actor.Model.SetInstanceShaderParameter("rim", e.Frozen > 0 ? FrozenRim : HostileRim);
+                    // Light on and around the silhouette says whose side it is on: ember red, or ice once frozen.
+                    var rim = e.Frozen > 0 ? FrozenRim : HostileRim;
+                    actor.Model.SetInstanceShaderParameter("rim", rim);
+                    actor.Model.SetInstanceShaderParameter("aura", rim with { A = FoeAura });
                     actor.Model.SetInstanceShaderParameter("tint", tint);
                     actor.Tint = tint;
                 }
