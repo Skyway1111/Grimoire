@@ -1,16 +1,16 @@
 // Ground tiles.
-module.exports = ({ finish, material, glow, bake, block, TAU, upright, slate, darkStone, road, soil, moss, pine, canopy, vesperLeaf, bark, darkIron, silver, bronze, obsidian, gold, ghost, moon, ember, bone, blue, enamel, dark }) => {
+module.exports = ({ finish, material, glow, bake, block, TAU, upright, slate, darkStone, road, soil, moss, bark, darkIron, silver, bronze, obsidian, gold, ghost, moon, ember, bone, blue, dark }) => {
 // Causeway flagstones, grassy banks, cliff skirts sinking into the marsh.
-const flag  = finish('wet', material(0x11151f, 0x1c2230, 0x283041, 0x363f53, 0x475268, 0x5c677d));
-const flagB = finish('wet', material(0x14131c, 0x201f2b, 0x2c2b39, 0x3a3848, 0x4b495b, 0x605d70));
-const turf  = { ...finish('velvet', material(0x050d12, 0x08171b, 0x0d2524, 0x15362e, 0x204a37, 0x305f41, 0x46784c)), blade: { h: 0.075, w: 0.034 } };
-const cliff = finish('wet', material(0x04070d, 0x090f18, 0x101a25, 0x1a2633, 0x263443));
+const flag  = finish('wet', material(0x0d0f22, 0x19213a, 0x2c3a57, 0x475876, 0x6b7e9a, 0x9cabc0));
+const flagB = finish('wet', material(0x110f24, 0x1e1c3a, 0x333154, 0x4d4b70, 0x716f92, 0xa09eb8));
+const turf  = { ...finish('velvet', material(0x030814, 0x05111a, 0x091d23, 0x0f2c2f, 0x17413d, 0x23594b, 0x3a785e)), blade: { h: 0.075, w: 0.034 } };
+const cliff = finish('wet', material(0x030510, 0x070b18, 0x0d1524, 0x162132, 0x223044));
 const petal = finish('cloth', material(0x2a0f26, 0x4f1d3e, 0x7a3256, 0xa8516c, 0xd27e86));
 const amber = material(0x2b1408, 0x55270d, 0x8a4314, 0xc06a22, 0xe8a04a);
 
-const tuft  = { ...turf, blade: { h: 0.11, w: 0.014 } };
+const tuft  = { ...turf, blade: { h: 0.05, w: 0.011 } };
 const sprig = { ...turf, blade: { h: 0.045, w: 0.012 } };
-const lichen = finish('velvet', material(0x0c1a1e, 0x16302e, 0x24493c, 0x3b6648, 0x5d8757, 0x8aa86c));
+const lichen = finish('velvet', material(0x08121c, 0x10262a, 0x1b3d3a, 0x2d594a, 0x4a785a, 0x74a074));
 const inlay = glow(0x3a2a14, 0x6e5220, 0xa8842e, 0xd8b84c);
 const toned = (m, d) => ({ ...m, mod: (x, y, z) => d + 0.05 * Math.sin(31 * x + 17 * z) });
 

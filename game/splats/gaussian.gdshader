@@ -4,7 +4,8 @@ render_mode unshaded, cull_disabled, skip_vertex_transform, shadows_disabled, fo
 
 // A splat is one dab of its material ramp. COLOR = (ramp row + 256 kind, light, lantern, bounce), CUSTOM.xy = its
 // surface normal. Sky light is baked; the moon, lanterns, spell lights and the eye's angle walk the dab along its ramp
-// and add the glints its finish allows, so light wraps the sculpted form and changes as the camera orbits.
+// and add the glints its finish allows. The ramp is read in steps, so light falls across a form in flat bands of the
+// material's own few colors.
 // Effect particles are unlit: COLOR.g is heat along the ramp, COLOR.b controls the footprint.
 // FX glows and cools from core to rim, SMOKE only cools, FLAT is one stop, MOTE is dust that
 // shows only where moonlight reaches it.
@@ -12,10 +13,11 @@ uniform sampler2D palette : source_color, filter_nearest;
 uniform sampler2D finishes : filter_nearest; // per row: (specular, gloss, anisotropy, fresnel), (sheen, translucency, metal, facet)
 uniform vec4 u_light_pos[16]; // xyz = world pos, w = 1 / radius
 uniform vec4 u_light_col[16]; // rgb = linear color, a = intensity
+uniform float u_light_core[16]; // radius of the source itself: what stands inside it is bathed, not lit from one side
 uniform int u_light_count = 0;
 uniform vec4 u_island = vec4(11.0, 6.5, 0.09, 0.15); // xz center, 1 / radii: darkness gathers outside
-uniform float u_ambient = 0.54; // gain on the baked sky light
-uniform float u_moon = 0.52;    // ramp a surface facing the moon gains
+uniform float u_ambient = 0.36; // gain on the baked sky light
+uniform float u_moon = 0.50;    // ramp a surface facing the moon gains
 uniform sampler3D mineral : repeat_enable, filter_linear;
 uniform sampler2D surface_map : hint_default_black, repeat_disable, filter_nearest;
 uniform vec3 u_lamp = vec3(1.0, 0.52, 0.18);
@@ -37,15 +39,29 @@ const vec3 MOONLIGHT = vec3(0.62, 0.78, 1.0);
 const float EDGE = 3.0; // kernel radius squared where a dab ends
 
 varying vec2 kernel;
-varying vec3 dab;
+// A fragment's color is its ramp stepped at `tone`, times `wash`, plus `shine`. Emissive dabs are all shine.
+varying flat ivec2 ramp_id; // row, stops
+varying float tone;
+varying vec3 wash;
+varying vec3 shine;
 varying vec3 surface_pos;
+varying vec3 face;       // surface normal, bent across the dab
+varying flat vec2 glowing; // an emissive surface: its pulse, and whether the tint gives it its hue
 varying flat float tooth;
-varying vec3 glaze;
+varying vec3 glaze_wash; // a coat on the paving is the stepped ramp times this, plus glaze_shine
+varying vec3 glaze_shine;
 varying flat float glaze_amount;
 varying vec2 leaf_uv;
 varying flat vec2 soft;  // coverage (0 = solid dab), falloff toward the rim
-varying flat uint code;  // what the resolve pass reads back: surface normal, or SOFT for no contour
+varying flat uint code;  // SOFT for no contour; anything else stows the fragment's normal
 varying float height;    // world height, for the mirror view's cut at the water
+
+// Ramp row at position t (0..1), in steps: flat inside a stop, a narrow blend where two meet.
+vec3 stepped(ivec2 id, float t, float blend) {
+	float u = clamp(t * float(id.y) - 0.5, 0.0, float(id.y - 1));
+	int i = min(int(u), id.y - 2);
+	return mix(texelFetch(palette, ivec2(i, id.x), 0).rgb, texelFetch(palette, ivec2(i + 1, id.x), 0).rgb, smoothstep(0.5 - blend, 0.5 + blend, u - float(i)));
+}
 
 // Ramp row at position t (0..1), blended between neighbouring stops.
 vec3 ramp(int row, float t) {
@@ -64,7 +80,7 @@ vec3 emit(vec3 c, float gain) {
 }
 
 // Highlight where the half vector h meets the normal; anisotropy draws it out across the grain.
-float shine(vec3 n, vec3 grain, vec3 h, float gloss, float aniso) {
+float gleam(vec3 n, vec3 grain, vec3 h, float gloss, float aniso) {
 	float gh = dot(grain, h);
 	return pow(mix(max(dot(n, h), 0.0), sqrt(max(1.0 - gh * gh, 0.0)), aniso), gloss) * (gloss + 6.0) * 0.03;
 }
@@ -98,31 +114,35 @@ void vertex() {
 	vec3 e2 = normalize(model[2]), e1 = normalize(model[1] - e2 * dot(model[1], e2));
 	vec3 n = mat3(cross(e1, e2), e1, e2) * octahedral(INSTANCE_CUSTOM.xy);
 	float facing = dot(n, eye);
-	code = normal_code(n);
+	// A strand or a leaf has no inside: it shows whichever side the eye is on.
+	if (kind == LOOSE && facing < 0.0) { n = -n; facing = -facing; }
+	code = 0u;
 
 	float pixels;
 	vec3 vpos = project_splat(MODELVIEW_MATRIX, PROJECTION_MATRIX, VIEWPORT_SIZE, kernel, 0.62, pixels);
 	vec4 clip = PROJECTION_MATRIX * vec4(MODELVIEW_MATRIX[3].xyz, 1.0);
 	surface_pos = (INV_VIEW_MATRIX * vec4(vpos, 1.0)).xyz;
 	height = surface_pos.y;
+	ramp_id = ivec2(row, int(texelFetch(palette, ivec2(0, row), 0).a * 255.0 / 16.0 + 0.5));
+	tone = 0.0;
+	wash = vec3(0.0);
+	shine = vec3(0.0);
+	face = n;
+	glowing = vec2(0.0);
 	tooth = 0.0;
-	glaze = vec3(0.0);
+	glaze_wash = vec3(0.0);
+	glaze_shine = vec3(0.0);
 	glaze_amount = 0.0;
 	leaf_uv = vec2(0.0);
+	soft = vec2(0.0);
 	// Sculptures are closed, so a dab facing away is hidden behind one that faces us. The moon's view keeps exactly
 	// those, which is what lets a lit face never shadow itself.
 	bool hidden = shadow_view ? kind >= FX || (kind == SOLID && facing > 0.15) : kind == SOLID && facing < -0.3;
 	if (pixels < 0.12 || hidden || (mirror_view && world.y < u_water - 0.3)
 			|| any(greaterThan(abs(clip.xy / max(abs(clip.w), 1e-5)), vec2(1.16)))) {
 		VERTEX = vec3(0.0, 0.0, 100.0);
-		dab = vec3(0.0);
-		soft = vec2(0.0);
-		code = 0u;
 	} else if (shadow_view) {
 		VERTEX = vpos;
-		dab = vec3(0.0);
-		soft = vec2(0.0);
-		code = 0u;
 	} else {
 		float seed = fract(float(INSTANCE_ID) * 0.61803399);
 		float grain = (seed - 0.5) * 0.012;
@@ -132,6 +152,7 @@ void vertex() {
 			vec3 offset = surface_pos - world;
 			n = normalize(n + (offset - n * dot(offset, n)) * (INSTANCE_CUSTOM.w / max(radius, 1e-5)));
 			facing = dot(n, eye);
+			face = n;
 		}
 		if (dot(gait.xyz, gait.xyz) > 1e-6)
 			vpos += mat3(VIEW_MATRIX) * vec3(gait.x * INSTANCE_CUSTOM.z,
@@ -149,7 +170,6 @@ void vertex() {
 			vpos += mat3(VIEW_MATRIX) * vec3(0.032, 0.013, 0.022) * gust;
 		}
 		VERTEX = vpos;
-		soft = vec2(0.0);
 
 		vec4 fa = texelFetch(finishes, ivec2(0, row), 0), fb = texelFetch(finishes, ivec2(1, row), 0);
 		float gloss = exp2(2.0 + 7.0 * fa.y);
@@ -164,10 +184,10 @@ void vertex() {
 			float v = peak(c);
 			// Heat takes its hue from the ramp's saturated middle: the pale top stops would bloom milky.
 			vec3 hue = ramp(row, min(COLOR.g, 0.6));
-			dab = kind == FX || kind == MOTE ? emit(mix(c, hue * (v / max(peak(hue), 1e-4)), 0.75), 0.85 + 2.4 * v * v * v) : c;
+			shine = kind == FX || kind == MOTE ? emit(mix(c, hue * (v / max(peak(hue), 1e-4)), 0.75), 0.85 + 2.4 * v * v * v) : c;
 			if (kind == MOTE) {
 				float seen = moonlit(world, vec3(0.0), seed);
-				dab *= seen * 0.5;
+				shine *= seen * 0.5;
 				if (seen < 0.2) VERTEX = vec3(0.0, 0.0, 100.0);
 			}
 			soft = vec2(clamp(COLOR.b * 2.0, 0.0, 1.0), kind == FLAT ? 0.0 : 0.11);
@@ -175,16 +195,17 @@ void vertex() {
 		} else if (kind == GLOW) {
 			code = SOFT;
 			soft.x = 1.0;
-			// A tint (crests, runes) gives a grey glow ramp its hue.
-			float pulse = 1.0 + 0.07 * sin(TIME * 3.4 + world.y * 5.2 + world.x * 1.7);
-			vec3 c = ramp(row, float(int(COLOR.g + 0.5) & 127) / 127.0 + grain);
-			float v = peak(c);
-			bool grey = min(tint.r, min(tint.g, tint.b)) > 0.97 * peak(tint.rgb);
-			vec3 hue = grey ? c : tint.rgb * v;
-			dab = emit(hue, (0.35 + 2.6 * v * v) * pulse);
+			// A glowing body burns hottest where it faces the eye and cools toward its rim, in the steps of its ramp.
+			// A tint (crests, runes) gives a grey glow ramp its hue; a ramp with a hue of its own keeps it.
+			float level = float(int(COLOR.g + 0.5) & 127) / 127.0;
+			tone = level + grain + 0.2 * (facing * facing - 0.45);
+			vec3 top = texelFetch(palette, ivec2(ramp_id.y - 1, row), 0).rgb;
+			bool grey = min(tint.r, min(tint.g, tint.b)) > 0.97 * peak(tint.rgb) || min(top.r, min(top.g, top.b)) < 0.9 * peak(top);
+			wash = tint.rgb;
+			glowing = vec2(1.0 + 0.07 * sin(TIME * 3.4 + world.y * 5.2 + world.x * 1.7), grey ? 0.0 : 1.0);
 			// Glass and gems: a facet that mirrors the moon flashes, the rim drinks the sky.
-			glint = (hue / max(peak(hue), 1e-4) + 0.5) * fa.x * (shine(ns, across, normalize(u_moon_dir + eye), gloss, 0.0) * 0.6 + fa.a * fresnel * 0.35);
-			dab += glint;
+			vec3 hue = grey ? ramp(row, level) : tint.rgb;
+			shine = (hue / max(peak(hue), 1e-4) + 0.5) * fa.x * (gleam(ns, across, normalize(u_moon_dir + eye), gloss, 0.0) * 0.6 + fa.a * fresnel * 0.35);
 		} else {
 			int lg = int(COLOR.g + 0.5);
 			float open = float(lg >> 7) / 15.0, reach = 0.45 + 0.55 * open;
@@ -192,14 +213,16 @@ void vertex() {
 			float dark = smoothstep(1.05, 1.7, length(edge)) * 0.4 + (1.0 - smoothstep(-1.1, 0.0, world.y)) * 0.45;
 			float wrap = 0.12 + 0.6 * fb.y;
 
-			// Sky and moon.
+			// Sky and moon. What the moon reaches also catches it along the silhouette that turns toward it.
 			float nl = dot(n, u_moon_dir), moon = clamp((nl + wrap) / (1.0 + wrap), 0.0, 1.0) * reach * u_moon;
 			bool paved = land && INSTANCE_CUSTOM.z >= 2.0;
-			if (moon > 0.0) moon *= (land ? INSTANCE_CUSTOM.z - (paved ? 2.0 : 0.0) : moonlit(world, n, seed)) * clear_of_movers(world, n);
+			float seen = nl > -0.5 ? (land ? INSTANCE_CUSTOM.z - (paved ? 2.0 : 0.0) : moonlit(world, n, seed)) * clear_of_movers(world, n) : 0.0;
+			moon *= seen;
 			// Standing water has no color of its own to light up: it stays dark and only mirrors.
 			float matte = 1.0 - 0.85 * smoothstep(0.7, 0.9, fa.a);
 			float t = (float(lg & 127) / 127.0 * u_ambient + moon * matte) * (1.0 - dark);
-			glint += MOONLIGHT * shine(ns, across, normalize(u_moon_dir + eye), gloss, fa.z) * step(0.0, nl) * moon * 1.6;
+			t += 0.12 * pow(1.0 - clamp(facing, 0.0, 1.0), 3.0) * clamp(nl + 0.5, 0.0, 1.0) * seen * reach * matte * (1.0 - dark);
+			glint += MOONLIGHT * gleam(ns, across, normalize(u_moon_dir + eye), gloss, fa.z) * step(0.0, nl) * moon * 1.6;
 
 			// Baked lantern and water bounce, then whatever is casting right now.
 			float lamp = COLOR.b * (0.9 + 0.1 * sin(TIME * 9.0 + world.x * 4.0 + world.z * 3.0));
@@ -210,11 +233,13 @@ void vertex() {
 				float far = length(d), r = far * u_light_pos[i].w;
 				if (r < 1.0) {
 					vec3 l = d / max(far, 1e-4);
-					float nd = dot(n, l), fall = (1.0 - r) * (1.0 - r) * u_light_col[i].a * reach;
+					// Inside the source there is no side the light comes from.
+					float inside = 1.0 - smoothstep(0.6, 1.3, far / max(u_light_core[i], 1e-3));
+					float nd = mix(dot(n, l), 1.0, inside), fall = (1.0 - r) * (1.0 - r) * u_light_col[i].a * reach * (1.0 - 0.6 * inside);
 					float k = fall * clamp((nd + wrap + 0.15) / (1.15 + wrap), 0.0, 1.0);
 					gain += k;
 					hue += u_light_col[i].rgb * k;
-					glint += u_light_col[i].rgb * (fall * step(0.0, nd) * shine(ns, across, normalize(l + eye), gloss, fa.z));
+					glint += u_light_col[i].rgb * (fall * step(0.0, nd) * (1.0 - inside) * gleam(ns, across, normalize(l + eye), gloss, fa.z));
 				}
 			}
 			// Many lights crowd toward a ceiling instead of bleaching the ramp.
@@ -226,23 +251,24 @@ void vertex() {
 			vec3 sky = mix(vec3(0.045, 0.11, 0.15), vec3(0.012, 0.02, 0.05), clamp(reflect(-eye, n).y, 0.0, 1.0));
 			glint += sky * (fa.a * (0.04 + 0.96 * fresnel) * open * 3.0 / max(fa.x, 0.05));
 
-			vec3 body = ramp(row, clamp(t, 0.0, 0.999) + grain);
+			tone = clamp(t, 0.0, 0.999) + grain;
 			// Metal mirrors in its own color and climbs its ramp where it catches light.
 			vec3 mirror = mix(vec3(1.0), ramp(row, 0.86) * 1.6, fb.z);
-			dab = body * mix(tint.rgb, vec3(1.0), fb.z) * mix(vec3(1.0), hue * 1.45, clamp(gain * 0.8, 0.0, 0.7)) + glint * fa.x * mirror * (1.0 - dark);
+			wash = mix(tint.rgb, vec3(1.0), fb.z) * mix(vec3(1.0), hue * 1.45, clamp(gain * 0.8, 0.0, 0.7));
+			shine = glint * fa.x * mirror * (1.0 - dark);
 			tooth = land && kind == SOLID ? (1.0 - fb.z) * (1.0 - fb.x) : 0.0;
 			if (paved && n.y > 0.25) {
 				ivec2 tile = clamp(ivec2(floor(world.xz)), ivec2(0), textureSize(surface_map, 0)-1);
 				int state = int(texelFetch(surface_map, tile, 0).r * 255.0 + 0.5);
 				int coat = state >> 5;
 				glaze_amount = float(state & 31) / 31.0 * smoothstep(0.25, 0.85, n.y);
-				if (coat == 1) glaze = body * vec3(0.22,0.44,0.52) + (sky + glint * 0.32) * (0.25 + fresnel);
-				if (coat == 2) glaze = body * 0.62 + vec3(0.095,0.28,0.38) * (0.12 + t*t) + min(glint * 0.24, vec3(0.55));
-				if (coat == 3) glaze = body * vec3(0.31,0.13,0.12);
-				if (coat == 4) glaze = body * vec3(0.34,0.49,0.22) + sky * (0.2 + fresnel);
+				if (coat == 1) { glaze_wash = vec3(0.22,0.44,0.52); glaze_shine = (sky + glint * 0.32) * (0.25 + fresnel); }
+				if (coat == 2) { glaze_wash = vec3(0.62); glaze_shine = vec3(0.095,0.28,0.38) * (0.12 + t*t) + min(glint * 0.24, vec3(0.55)); }
+				if (coat == 3) glaze_wash = vec3(0.31,0.13,0.12);
+				if (coat == 4) { glaze_wash = vec3(0.34,0.49,0.22); glaze_shine = sky * (0.2 + fresnel); }
 			}
 		}
-		dab += rim.rgb * (rim.a * pow(1.0 - clamp(facing, 0.0, 1.0), 3.0));
+		shine += rim.rgb * (rim.a * pow(1.0 - clamp(facing, 0.0, 1.0), 3.0));
 	}
 }
 
@@ -256,24 +282,36 @@ void fragment() {
 		ALBEDO = vec3(floor(depth) / 256.0, fract(depth), 0.0);
 	} else {
 		if ((CAMERA_VISIBLE_LAYERS & MIRROR_VIEW) != 0u && height < u_water) discard;
-		vec3 pigment = dab * (1.0 - soft.y * d2);
-		pigment *= 1.0 - 0.13 * smoothstep(0.03, 0.45, abs(leaf_uv.y)) + 0.09 * clamp(leaf_uv.y, -1.0, 1.0);
+		float t = tone;
+		float bed = 0.0;
 		if (tooth > 0.0) {
-			float bed = texture(mineral, surface_pos * vec3(0.78, 2.8, 0.96)).r;
-			if (glaze_amount > 0.0) {
-				vec2 edge = abs(fract(surface_pos.xz)-0.5);
-				float deposit = 0.95 * glaze_amount + 0.85 * (bed - 0.5) - 0.45 * smoothstep(0.37, 0.5, max(edge.x, edge.y));
-				pigment = mix(pigment, glaze, smoothstep(0.18, 0.88, deposit));
-			}
+			// Stone's grain moves it along its ramp: veins and patches come out as the ramp's own colors.
+			bed = texture(mineral, surface_pos * vec3(0.78, 2.8, 0.96)).r;
 			float grit = texture(mineral, surface_pos * 6.3).r - 0.5;
 			float vein = 1.0 - smoothstep(0.012, 0.055 + fwidth(bed), abs(bed - 0.54));
 			float fine = 1.0 - smoothstep(0.004, 0.024, length(fwidth(surface_pos)));
-			pigment *= 1.0 + tooth * (0.38 * (bed - 0.5) + fine * (0.27 * grit - 0.13 * vein));
+			t += tooth * (0.10 * (bed - 0.5) + fine * (0.05 * grit - 0.05 * vein));
 		}
-		if (code < SOFT) {
+		// A leaf is lighter along one side of its midrib.
+		t += 0.05 * clamp(leaf_uv.y, -1.0, 1.0) - 0.07 * smoothstep(0.03, 0.45, abs(leaf_uv.y));
+		vec3 body = wash == vec3(0.0) ? vec3(0.0) : stepped(ramp_id, t, clamp(fwidth(t) * float(ramp_id.y), 0.03, 0.5));
+		vec3 pigment = body * wash + shine;
+		if (glowing.x > 0.0) {
+			float v = peak(body);
+			pigment = emit(mix(body, wash * v, glowing.y), (0.35 + 2.6 * v * v) * glowing.x) + shine;
+		}
+		if (glaze_amount > 0.0) {
+			vec2 edge = abs(fract(surface_pos.xz)-0.5);
+			float deposit = 0.95 * glaze_amount + 0.85 * (bed - 0.5) - 0.45 * smoothstep(0.37, 0.5, max(edge.x, edge.y));
+			pigment = mix(pigment, body * glaze_wash + glaze_shine, smoothstep(0.18, 0.88, deposit));
+		}
+		pigment *= 1.0 - soft.y * d2;
+		uint stowed = SOFT;
+		if (code != SOFT) {
 			float v = peak(pigment);
 			if (v > 0.70) pigment *= (0.70 + 0.17 * (1.0 - exp(-(v - 0.70) / 0.17))) / v;
+			stowed = normal_code(normalize(face));
 		}
-		ALBEDO = stow(pigment, code);
+		ALBEDO = stow(pigment, stowed);
 	}
 }

@@ -320,7 +320,7 @@ public partial class WorldView : SplatScene
                 light.Dot(p + Up(1.44f), 0.34f, c with { A = 0.08f });
                 // The ring the plinth stands in is the infusion's color (the carrier's when pure).
                 Ring(p + Up(0.115f), 0.47f, 0.011f, I(s.Infusion ?? s.Carrier, 0.74f), 40);
-                AddLight(p + Up(1.35f), 4.2f, c, s.Resonant ? 1.05f : 0.78f, 3.0f);
+                AddLight(p + Up(1.44f), 4.2f, c, s.Resonant ? 1.05f : 0.78f, 3.0f, 0.95f);
                 // Motes shed by the crest drift up and gutter out.
                 for (int i = 0; i < (s.Resonant ? 9 : 5); i++)
                 {
@@ -392,7 +392,7 @@ public partial class WorldView : SplatScene
             bool goal = level.Map[t] == Terrain.Goal;
             var c = goal ? new Color(1.0f, 0.62f, 0.16f) : new Color(0.42f, 0.18f, 1.0f);
             var p = Tile(t);
-            AddLight(p + Up(goal ? 1.6f : 1.3f), goal ? 5.6f : 4.8f, c, goal ? 0.9f : 0.8f, 5.0f);
+            AddLight(p + Up(goal ? 1.33f : 1.06f), goal ? 5.6f : 4.8f, c, goal ? 0.9f : 0.8f, 5.0f, goal ? 1.25f : 1.0f);
             Heat(p + Up(goal ? 1.33f : 1.06f), goal ? 0.75f : 0.6f, 0.45f, true);
             light.Ellipsoid(p + Up(0.10f), new Vector3(0.84f, 0.018f, 0.94f), c with { A = 0.08f });
             for (int i = 0; i < 18; i++)

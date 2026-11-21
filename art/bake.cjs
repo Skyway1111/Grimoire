@@ -45,16 +45,14 @@ function finish(name, m) {
   return m;
 }
 
-// Deep nocturnal dark-fantasy palette inspired by Sunken Causeway, Animal Well & Elden Ring crests.
-const slate     = material(0x0f1a24, 0x1c2c38, 0x2e434f, 0x486068, 0x6c8788, 0x99b2ad);
-const darkStone = material(0x091018, 0x131e29, 0x20303d, 0x344854, 0x526a73);
-const road      = finish('wet', material(0x161d2e, 0x283244, 0x404c5e, 0x5e6978, 0x868f99, 0xb2b6ba));
-const soil      = material(0x07131c, 0x0e202a, 0x162e35, 0x234144, 0x375955);
-const moss      = finish('velvet', material(0x07181d, 0x0d2b2e, 0x18453c, 0x2d664e, 0x4d8c65, 0x7cb57e));
-const pine      = finish('leaf', material(0x06121b, 0x0b232d, 0x133840, 0x205254, 0x3b766c, 0x6ca28d));
-const canopy    = finish('leaf', material(0x071522, 0x0e2633, 0x173f42, 0x285e55, 0x48826c, 0x78ac89));
-const vesperLeaf= finish('leaf', material(0x0f1024, 0x1d1c3d, 0x332d5e, 0x554586, 0x826ab0, 0xb79bd6));
-const bark      = material(0x0d151c, 0x18232a, 0x29383c, 0x425756);
+// The world is moonstone and ink: every ramp of stone, soil and leaf runs from indigo shadow through cold slate or
+// teal to a pale light. Warm and saturated color belongs to flame and to magic.
+const slate     = material(0x0b0a1c, 0x14182e, 0x1f2b45, 0x30455d, 0x4c6476, 0x7c97a0);
+const darkStone = material(0x070714, 0x0d1122, 0x161f35, 0x25354b, 0x3c5164);
+const road      = finish('wet', material(0x0e1024, 0x1b2340, 0x303e5c, 0x4c5d7a, 0x73849c, 0xa6b2c0));
+const soil      = material(0x05091a, 0x09131f, 0x0f2029, 0x183036, 0x274748);
+const moss      = finish('velvet', material(0x050c18, 0x081b22, 0x0d2e2e, 0x16463d, 0x266250, 0x468568));
+const bark      = material(0x0a0b18, 0x131824, 0x1f2a36, 0x33424c);
 
 const darkIron  = metal(0x0a0e16, 0x18202c, 0x2d3948, 0x4d5d6e, 0x7d8f9e);
 const silver    = finish('steel', metal(0x1f2f3b, 0x3e596b, 0x6c8d9e, 0xa7c9cc, 0xe4f2ea));
@@ -69,8 +67,7 @@ const toxic     = glow(0x2b5916, 0x5aa828, 0xa2e848, 0xeaffb0);
 const crimson   = finish('cloth', material(0x190913, 0x381222, 0x611f32, 0x8f3742, 0xbe615a));
 const bone      = finish('wax', material(0x152538, 0x324d61, 0x617f91, 0x9eb8bf, 0xe6e8d5));
 const blue      = material(0x0d1c2e, 0x19374a, 0x285d6b, 0x4a9498, 0x82cfc4);
-const enamel    = material(0x0e1429, 0x1c2645, 0x2f3e66, 0x4a5e8c);
-const dark      = material(0x06090f, 0x0c131d, 0x16212f);
+const dark      = material(0x04050c, 0x090c18, 0x111a2a);
 
 // Packed builder color -> palette index, ramp, stop (first ramp wins for a shared color).
 const colorIndex = new Map(), paletteRamp = [], paletteStop = [];
@@ -171,7 +168,9 @@ function looseNormal(c00, c01, c02, c11, c12, c22) {
   return unit(n);
 }
 
+const only = process.env.INK_ONLY?.split(','); // bake just the models whose names start with one of these
 function bake(name, res, build, opts = {}) {
+  if (only && !only.some(key => name.startsWith(key))) return;
   const seed = [...name].reduce((acc, c) => (Math.imul(acc, 31) + c.charCodeAt(0)) | 0, 1529);
   const builder = makeBuilder(seed, palette, { renderMetadata: false });
   const s = K.sculpt(makeSculpt(builder));
@@ -186,6 +185,32 @@ function bake(name, res, build, opts = {}) {
   });
   const taps = [];
   s.tap = (r, t, nx, ny, nz) => { taps[builder.count()] = { ramp: r, light: t, normal: [nx, ny, nz] }; };
+  // A stroke: one long dab a step along the path, radius r0 to r1 (or a function of 0..1). It has no surface to sample,
+  // so it stays clean however thin it is. It is lit as if it faced `face` (default: s.face, else out and up from the model's axis).
+  s.stroke = (pts, r0, r1, m, face = s.face) => {
+    const radius = typeof r0 === 'function' ? r0 : t => r0 + (r1 - r0) * t;
+    const lengths = pts.slice(1).map((p, i) => Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1], p[2] - pts[i][2])), total = lengths.reduce((a, b) => a + b, 0);
+    const stops = m.r.length, level = m.em ? m.v ?? 1 : (0.34 + (m.b || 0) + (m.mod ? m.mod(...pts[0], 1) : 0)) / 0.6;
+    for (let i = 0, run = 0; i < lengths.length; run += lengths[i++]) {
+      if (lengths[i] < 1e-6) continue;
+      const a = pts[i], axis = pts[i + 1].map((v, k) => (v - a[k]) / lengths[i]);
+      const n = Math.max(1, Math.round(lengths[i] / Math.max(2.5 * radius((run + lengths[i] / 2) / total), 0.012)));
+      for (let k = 0; k < n; k++) {
+        const along = (k + 0.5) / n * lengths[i], at = axis.map((v, j) => a[j] + v * along), r = Math.max(radius((run + along) / total), 0.0025);
+        const color = m.tex?.(...at, 0.7, 0, 0, 0.7) ?? m.r[Math.max(0, Math.min(stops - 1, Math.round(level * stops - 0.5)))];
+        const toward = face ?? [at[0], 0.6 * Math.hypot(at[0], at[2]) + 1e-3, at[2]], lean = toward[0] * axis[0] + toward[1] * axis[1] + toward[2] * axis[2];
+        const normal = toward.map((v, j) => v - axis[j] * lean), length = Math.hypot(...normal);
+        if (length > 1e-4) taps[builder.count()] = { loose: true, ramp: m.r, light: m.em ? level : level * 0.6, normal: normal.map(v => v / length) };
+        builder.stick(...at, axis, Math.max(1.45 * lengths[i] / n, r) / 1.73, r / 1.73, builder.P[color], 3);
+      }
+    }
+  };
+  // A tube thinner than its sampling would come out as a string of beads: it is drawn as a stroke.
+  const tube = s.tube;
+  s.tube = (pts, r0, r1, m, o = {}) => {
+    const widest = Math.max(...[0, 0.25, 0.5, 0.75, 1].map(t => typeof r0 === 'function' ? r0(t) : r0 + (r1 - r0) * t));
+    return o.neg || o.hold || o.g || widest > (o.res || s.res) * 1.25 ? tube(pts, r0, r1, m, o) : s.stroke(pts, r0, r1, m, o.face);
+  };
   build(s, builder);
   s.bake();
   const { count, data } = builder.finish();
@@ -195,7 +220,7 @@ function bake(name, res, build, opts = {}) {
   for (let i = 0; i < count; i++) {
     const index = colorIndex.get(data[i * 16 + 7]);
     if (index === undefined) throw Error(`${name}: splat color outside the palette`);
-    const tap = taps[i], tapped = tap && rampOf.has(tap.ramp) && tap.ramp.includes(index);
+    const tap = taps[i], tapped = tap && !tap.loose && rampOf.has(tap.ramp) && tap.ramp.includes(index);
     rampId[i] = paletteRamp[index];
     // A leaf or blade the sculptor toned itself keeps that tone as its share of sky light.
     light[i] = tapped ? Math.min(0.999, Math.max(0, tap.light))
@@ -204,7 +229,7 @@ function bake(name, res, build, opts = {}) {
     faces[i] = tap?.normal;
   }
   const curvature = new Float32Array(count);
-  const lit = opts.smooth === 0 ? light : smooth(count, data, rampId, light, faces, res * (opts.smooth ?? 1.7), curvature);
+  const lit = opts.smooth === 0 ? light : smooth(count, data, rampId, light, faces.map((face, i) => taps[i]?.loose ? undefined : face), res * (opts.smooth ?? 1.7), curvature);
   const key = Buffer.from(name, 'ascii');
   const record = Buffer.alloc(1 + key.length + 4 + count * 44);
   record[0] = key.length;
@@ -217,7 +242,8 @@ function bake(name, res, build, opts = {}) {
     const blade = kind === KIND.solid && (data[p + 11] & 15) === 11;
     const n = faces[i] ?? looseNormal(data[p + 4], data[p + 5], data[p + 6], data[p + 8], data[p + 9], data[p + 10]);
     // Keep the sampled tangent footprint. Thick surfels let edge colors stick through the adjacent face.
-    if (faces[i] && !blade) {
+    const loose = !faces[i] || taps[i].loose === true;
+    if (!loose && !blade) {
       const [nx, ny, nz] = n;
       const a = data[p + 4] * nx + data[p + 5] * ny + data[p + 6] * nz;
       const b = data[p + 5] * nx + data[p + 8] * ny + data[p + 9] * nz;
@@ -241,7 +267,7 @@ function bake(name, res, build, opts = {}) {
     const open = hasSky[i] ? Math.min(1, lit[i] / (s.amb + s.sky * (0.5 + 0.5 * n[1]))) : 1;
     record[offset++] = rampId[i];
     record[offset++] = Math.round(lit[i] * 255);
-    record[offset++] = kind === KIND.glow ? kind : blade ? KIND.foliage : faces[i] ? KIND.solid : KIND.loose;
+    record[offset++] = kind === KIND.glow ? kind : blade ? KIND.foliage : loose ? KIND.loose : KIND.solid;
     record[offset++] = Math.round(open * 255);
     const l1 = Math.abs(n[0]) + Math.abs(n[1]) + Math.abs(n[2]);
     const ox = n[0] / l1, oz = n[2] / l1;
@@ -260,7 +286,7 @@ function block(s, center, half, mat = slate, options = {}) {
   s.box(center, half, mat, { bump, rd: 0.015, ...options });
 }
 
-const kit = { K, bake, block, material, metal, glow, finish, TAU, upright, rotX, rotY, rotZ, mul3, arcPts, slate, darkStone, road, soil, moss, pine, canopy, vesperLeaf, bark, darkIron, silver, bronze, obsidian, gold, ghost, moon, ember, toxic, crimson, bone, blue, enamel, dark };
+const kit = { K, bake, block, material, metal, glow, finish, TAU, upright, rotX, rotY, rotZ, mul3, arcPts, slate, darkStone, road, soil, moss, bark, darkIron, silver, bronze, obsidian, gold, ghost, moon, ember, toxic, crimson, bone, blue, dark };
 for (const part of ['terrain', 'flora', 'landmarks', 'towers', 'actors']) require(`./${part}.cjs`)(kit);
 
 const header = [Buffer.from('INK4'), Buffer.from([ramps.length])];

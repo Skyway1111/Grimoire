@@ -128,11 +128,12 @@ public partial class SplatScene : Node3D
     // Shared 16-slot dynamic point-light arrays (pushed once per frame to gaussian & water shaders).
     readonly Vector4[] lightPos = new Vector4[16];
     readonly Vector4[] lightCol = new Vector4[16];
-    readonly float[] lightPri = new float[16];
+    readonly float[] lightPri = new float[16], lightCore = new float[16];
     int lightCount;
 
     protected void ClearLights() => lightCount = 0;
-    protected void AddLight(Vector3 pos, float radius, Color linearColor, float intensity, float priority = 0)
+    /// core is the radius of the glowing thing itself: what stands inside it is bathed evenly, not lit from one side.
+    protected void AddLight(Vector3 pos, float radius, Color linearColor, float intensity, float priority = 0, float core = 0)
     {
         if (radius <= 0.05f || intensity <= 0.01f) return;
         float score = priority > 0 ? priority : intensity * radius;
@@ -149,6 +150,7 @@ public partial class SplatScene : Node3D
         lightPos[slot] = new Vector4(pos.X, pos.Y, pos.Z, 1f / radius);
         lightCol[slot] = new Vector4(linearColor.R, linearColor.G, linearColor.B, intensity);
         lightPri[slot] = score;
+        lightCore[slot] = core;
     }
 
     // Where the water was last struck: xz, when, how hard.
@@ -178,6 +180,7 @@ public partial class SplatScene : Node3D
             material?.SetShaderParameter("u_light_col", lightCol);
             material?.SetShaderParameter("u_light_count", lightCount);
         }
+        gaussian.SetShaderParameter("u_light_core", lightCore);
         inkPost.SetShaderParameter("u_heat", heat);
         inkPost.SetShaderParameter("u_heat_gain", heatGain);
         inkPost.SetShaderParameter("u_heat_count", heatCount);
