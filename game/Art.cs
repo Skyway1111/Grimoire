@@ -158,11 +158,10 @@ public static class Sdf
             Taper(p, 0.3f, 0.5f, 0.26f, 0.5f, -0.25f, 0.02f)),
         School.Tide => Mathf.Min(Mathf.Max(Circle(p, 0, 0.05f, 0.82f), -Circle(p, 0.3f, -0.12f, 0.62f)),
             Mathf.Max(Ring(p, 0.12f, 0.02f, 0.3f, 0.09f), -Poly(p, 0.12f, 0.02f, 0.9f, -0.5f, 0.9f, 0.9f))),
-        School.Storm => Min(
-            Seg(p, 0, 0.92f, 0, -0.55f, 0.08f), Poly(p, -0.14f, -0.5f, 0, -0.95f, 0.14f, -0.5f),
-            Seg(p, 0, 0.05f, -0.48f, -0.25f, 0.07f), Seg(p, -0.48f, -0.25f, -0.55f, -0.75f, 0.07f),
-            Seg(p, 0, 0.05f, 0.48f, -0.25f, 0.07f), Seg(p, 0.48f, -0.25f, 0.55f, -0.75f, 0.07f),
-            Seg(p, 0, 0.45f, -0.3f, 0.2f, 0.06f), Seg(p, 0, 0.45f, 0.3f, 0.2f, 0.06f)),
+        // The storm-eye: one bolt, wide where it leaves the sky, splitting a ring.
+        School.Storm => Min(Ring(p, 0, 0.04f, 0.62f, 0.055f),
+            Taper(p, 0.16f, -0.95f, 0.17f, -0.2f, -0.06f, 0.13f), Taper(p, -0.2f, -0.06f, 0.13f, 0.2f, 0, 0.1f),
+            Taper(p, 0.2f, 0, 0.1f, -0.12f, 0.92f, 0.015f)),
         School.Frost => Enumerable.Range(0, 6).Select(k =>
         {
             var q = Rot(p, k * Mathf.Pi / 3 + t);

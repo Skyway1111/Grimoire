@@ -1,28 +1,36 @@
-// Astral crests, one per spell (towers.md).
+// Astral crests, one per spell (towers.md): gold light on dark iron keylines, black eclipses, dark veined marble and
+// crisp steel thorns. Motif: the ray and the eclipse.
 module.exports = (kit, C) => {
-const { crest, forge, shard, fire, gilded, black, bez, circ, at, loopOf, polar, ribbon, tube, line, plate, puff, ring, ball, gem, trim, blade, G, steel, S } = C;
-const { TAU, silver, ember, toxic, ghost, material, finish } = kit;
+const { crest, forge, shard, tone, sig, gilded, black, circ, at, loopOf, polar, line, plate, puff, ring, ball, gem, trim, blade, G, steel, S, inlay, wire, outline, grow, rot, star, pyramid } = C;
+const { TAU, ember, ghost, material, finish } = kit;
 const add = (p, q) => [p[0] + q[0], p[1] + q[1]];
+const lerp = (p, q, t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
 // Faceted crystal over a flat triangle: three facets rising to a peak h over its centroid, a flat back t behind it.
-const pyramid = (tri, h, t, m, z = 0) => {
-  const cx = (tri[0][0] + tri[1][0] + tri[2][0]) / 3, cy = (tri[0][1] + tri[1][1] + tri[2][1]) / 3, planes = [{ n: [0, 0, -1], d: t }];
-  tri.forEach((p, i) => {
-    const q = tri[(i + 1) % 3], P = [p[0] - cx, p[1] - cy, 0], u = [q[0] - p[0], q[1] - p[1], 0], v = [-P[0], -P[1], h];
-    let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-    const l = Math.hypot(...n) * Math.sign(n[0] * P[0] + n[1] * P[1]);
-    n = n.map(x => x / l);
-    planes.push({ n, d: n[0] * P[0] + n[1] * P[1] });
-  });
-  const solid = S().poly([cx, cy, z], planes, m), size = Math.max(...tri.map(([x, y]) => Math.hypot(x - cx, y - cy)));
-  for (const f of solid.faces) f.r = size * 1.1;
-  solid.br = size + h + t;
-  return solid;
+// Glow whose ramp stop is a function of position.
+const glowAt = f => tone(sig, (nx, ny, nz, x, y) => f(x, y));
+// Glow cut along the line through c in direction d into a lit facet (hi, the side toward the upper-left) and a shaded one.
+const two = (c, d, lo, hi, ramp = sig) => {
+  const n = [-d[1], d[0]], s = -0.6 * n[0] + 0.8 * n[1] >= 0 ? 1 : -1;
+  return tone(ramp, (nx, ny, nz, x, y) => ((x - c[0]) * n[0] + (y - c[1]) * n[1]) * s > 0 ? hi : lo);
 };
-// A beam of light from a to b, its core white-hot, widening from r0 to r1.
-const beam = (a, b, r0, r1, m = G(5), core = G(7)) => {
-  S().stroke(at([a, b], 0.04), r0, r1, m);
-  S().stroke(at([a, b], 0.06), r0 * 0.4, r1 * 0.35, core);
+// A ray from its root a (half-width w) to its point b: two facets of light on a dark keyline, a white-hot ridge.
+const ray = (a, b, w, lo = 4.4, hi = 5.6, z = 0, core = G(6.8), ramp = sig) => {
+  inlay(outline([a, b], t => w * (1 - t) + 0.005), two(a, [b[0] - a[0], b[1] - a[1]], lo, hi, ramp), z);
+  if (core) S().stroke(at([a, lerp(a, b, 0.8)], z + 0.047), w * 0.18, 0.004, core);
 };
+// A four-point star of light.
+// An eclipse: a black disc in a burning ring, the diamond-ring flare at angle f on its rim.
+const eclipse = ([x, y], r, f = 2.33, z = 0) => {
+  S().ball([x, y, z], [r, r, r * 0.3], black);
+  ring(r * 1.1, r * 0.115, G(6), [x, y, z]);
+  const p = [x + Math.cos(f) * r * 1.06, y + Math.sin(f) * r * 1.06, z + 0.03];
+  S().ball(p, r * 0.17, G(7));
+  star([p[0], p[1], p[2] + 0.01], r * 0.65, G(6.5), 0.1);
+};
+// Annular sector about c, r0..r1 from angle a0 to a1.
+const sector = (c, r0, r1, a0, a1, n = 14) => [
+  ...Array.from({ length: n + 1 }, (_, i) => add(c, polar(r1, a0 + (a1 - a0) * i / n))),
+  ...Array.from({ length: n + 1 }, (_, i) => add(c, polar(r0, a1 - (a1 - a0) * i / n)))];
 // Dark marble veined with pale quartz.
 const marble = finish('marble', material(0x05040c, 0x0b0a17, 0x151327, 0x221f38, 0x35324d, 0x524f69, 0x7d7b93));
 marble.mod = (x, y, z) => 0.55 * Math.max(0, 1 - 7 * Math.abs(Math.sin(6 * x + 9 * y + 2.2 * Math.sin(7 * y - 4 * x + z * 3)))) - 0.06;
@@ -45,113 +53,91 @@ crest('solarlens', () => {
   }
 });
 
-// CORONA SWEEPER: lighthouse lantern under a forged crown, starlight burning through its slotted cage, one great ray
-// swept out to the side, streaks of its turning behind it.
+// CORONA SWEEPER: an eclipsed lantern crowned with rays throws one great swallowtail beam to the side; the arcs it has
+// swept fade behind it.
 crest('coronasweeper', () => {
-  const tower = [[-0.2, -0.68], [0.2, -0.68], [0.13, -0.22], [-0.13, -0.22]];
-  plate([tower], 0.12);
-  trim(loopOf(tower), 0.061);
-  for (const y of [-0.56, -0.4]) line([[-0.19 + (y + 0.68) * 0.15, y, 0.062], [0.19 - (y + 0.68) * 0.15, y, 0.062]], 0.01);
-  const deck = [[-0.3, -0.26], [0.3, -0.26], [0.26, -0.18], [-0.26, -0.18]];
-  plate([deck], 0.16);
-  trim(loopOf(deck), 0.081);
-  // The sweeping ray and the streaks it leaves behind as it turns.
-  [[0.36, 6], [0.62, 5], [0.88, 4]].forEach(([a, k], i) => {
-    const o = [0.12, 0.05];
-    S().stroke(at([add(o, polar(0.06, a)), add(o, polar(0.8 - i * 0.08, a))], -0.03), 0.006, 0.024 - i * 0.005, G(k));
-  });
-  const ray = [[0.1, 0.1], [0.86, 0.22], [0.94, 0.05], [0.86, -0.12], [0.1, -0.02]];
-  puff([ray], 0.07, fire(4, 7, x => 1.6 - 2 * Math.max(0, x - 0.1)), 0);
-  line([[0.14, 0.04, 0.04], [0.92, 0.05, 0.04]], 0.016, G(7), 0.03);
-  // Lantern: white core behind forged mullions.
-  puff([[[-0.17, -0.18], [0.17, -0.18], [0.17, 0.2], [-0.17, 0.2]]], 0.1, G(7));
-  for (const x of [-0.17, -0.085, 0, 0.085, 0.17]) {
-    tube([[x, -0.18, 0.04], [x, 0.2, 0.04]], 0.018, 0.018, forge);
-    line([[x, -0.17, 0.062], [x, 0.19, 0.062]], 0.005);
+  const E = [-0.5, 0.14], a = 0.17, P = (r, t, z = 0) => [E[0] + Math.cos(t) * r, E[1] + Math.sin(t) * r, z];
+  // Where the beam has been: each after-ray shorter and dimmer.
+  [[-0.06, -0.26, 1.2, 5.1], [-0.34, -0.52, 0.98, 4.5], [-0.6, -0.76, 0.78, 3.9]].forEach(([a0, a1, r1, k]) =>
+    inlay(sector(E, 0.3, r1, a1, a0), two(E, polar(1, (a0 + a1) / 2), k - 0.5, k + 0.5), -0.01));
+  // The beam: wide from the lens, forked at its end.
+  const B = [[0.27, -0.075], [1.39, -0.2], [1.24, 0], [1.39, 0.2], [0.27, 0.075]].map(p => add(E, rot(p, a)));
+  inlay(B, two(E, polar(1, a), 5, 6.1), 0.02);
+  S().stroke(at([add(E, rot([0.3, 0], a)), add(E, rot([1.17, 0], a))], 0.072), 0.026, 0.006, G(7));
+  // The lantern: an eclipse in a forged bezel, crowned with rays and thorns, a steel thorn hanging below it.
+  plate([circ(...E, 0.26, 40), circ(...E, 0.18, 32).reverse()], 0.08, forge, 0.02);
+  for (const r of [0.26, 0.18]) line(at(loopOf(circ(...E, r, 40)), 0.062), 0.01, gilded);
+  for (let i = -2; i <= 2; i++) {
+    const t = Math.PI / 2 + i * 0.4, j = Math.abs(i);
+    blade(P(0.24, t, 0.02), P([0.62, 0.48, 0.38][j], t, 0.02), [0.064, 0.052, 0.042][j], 0.16, G(4.6), G(6.5));
+    gem(P(0.25, t, 0.06), 0.024, G(6));
   }
-  const crown = [[-0.24, 0.2], [0.24, 0.2], [0.26, 0.44], [0.15, 0.32], [0.08, 0.5], [0, 0.36], [-0.08, 0.5], [-0.15, 0.32], [-0.26, 0.44]];
-  plate([crown], 0.12);
-  trim(loopOf(crown), 0.061);
-  for (const [x, y] of [[-0.26, 0.44], [-0.08, 0.5], [0.08, 0.5], [0.26, 0.44]]) ball([x, y + 0.03, 0], 0.03, G(6));
-  const dome = [...circ(0, 0.38, 0.1, 16, 0, Math.PI), [-0.1, 0.38]];
-  plate([dome], 0.1, forge, -0.02);
-  blade([0, 0.46], [0, 0.72], 0.04, 0.3, gilded);
-  gem([0, 0.6, 0.02], 0.045);
+  for (const [t, r] of [[Math.PI / 2 + 0.2, 0.38], [Math.PI / 2 - 0.2, 0.38], [Math.PI / 2 + 0.6, 0.34], [Math.PI / 2 - 0.6, 0.34], [Math.PI, 0.42], [-Math.PI / 2, 0.68]])
+    blade(P(0.25, t, 0.0), P(r, t, 0.0), t === -Math.PI / 2 ? 0.05 : 0.034, 0.2, forge, steel);
+  eclipse(E, 0.16, a, 0.04);
 });
 
-// HELIOSTAT MIRROR: octagonal silver mirror in a gilt-edged frame, hung on a forged yoke; a beam strikes it and leaves
-// split in two.
+// HELIOSTAT MIRROR: an octagonal speculum of black glass in a burning frame on steel gimbal pins; one ray strikes it,
+// its path forks across the glass, and it leaves as two.
 crest('heliostatmirror', () => {
-  const c = [0, 0.14], oct = r => circ(...c, r, 8, Math.PI / 8);
-  const yoke = [...circ(...c, 0.6, 24, Math.PI, TAU), add(c, [0.6, 0])];
-  puff([ribbon(yoke, t => 0.035 + 0.03 * Math.sin(Math.PI * t))], 0.1, forge);
-  line(at(yoke.slice(2, -2), 0.045), 0.009);
-  tube([[0, c[1] - 0.6, 0], [0, -0.6, 0]], 0.05, 0.06, forge);
-  const foot = [[-0.3, -0.7], [0.3, -0.7], [0.18, -0.6], [-0.18, -0.6]];
-  plate([foot], 0.12);
-  trim(loopOf(foot), 0.061);
-  for (const k of [-1, 1]) {
-    tube([[k * 0.44, c[1], 0], [k * 0.6, c[1], 0]], 0.03, 0.03, forge);
-    ball([k * 0.6, c[1], 0], 0.05);
-  }
-  plate([oct(0.46), oct(0.38).reverse()], 0.1);
-  trim(loopOf(oct(0.46)), 0.051, 0.014);
-  trim(loopOf(oct(0.38)), 0.051, 0.009);
-  oct(0.46).forEach(p => ball([...p, 0.03], 0.03));
-  plate([oct(0.385)], 0.06, { ...silver, mod: () => 0.12 }, 0.0, { rd: 0.01 });
-  for (const [x, y, l] of [[-0.2, 0.16, 0.14], [-0.12, 0.2, 0.1]]) line([[x - l * 0.5, c[1] + y - l * 0.5, 0.04], [x + l * 0.5, c[1] + y + l * 0.5, 0.04]], 0.016, G(7));
-  beam([-0.9, c[1]], c, 0.032, 0.024);
-  for (const a of [0.5, -0.5]) beam(c, add(c, polar(0.86, a)), 0.022, 0.034);
-  gem([...c, 0.07], 0.05, G(7));
+  const O = [0, -0.04], R = 0.42, oct = r => circ(...O, r, 8, Math.PI / 8), P = (r, t) => add(O, polar(r, t));
+  const tin = Math.PI, outs = [0.66, -0.66];
+  for (const k of [-1, 1]) blade([O[0], O[1] + k * (R - 0.02), -0.02], [O[0], O[1] + k * 0.66, -0.02], 0.05, 0.25, forge, steel);
+  plate([oct(R + 0.05)], 0.08, forge, -0.03, { rd: 0.01 });
+  puff([oct(R), oct(R - 0.075).reverse()], 0.08, two(O, [1, -1], 4.5, 5.6), 0);
+  plate([oct(R - 0.09)], 0.05, black, 0.0, { rd: 0.005 });
+  oct(R - 0.037).forEach(p => ball([...p, 0.04], 0.022, steel));
+  // A glint on the glass.
+  for (const [o, l] of [[-0.2, 0.14], [-0.12, 0.08]]) S().stroke(at([P(0.2, 2.2 + o), P(0.2 + l, 1.6 + o)], 0.035), 0.009, 0.009, G(3.6));
+  // The path of the light across the glass: in to the strike, forked, out to the rim.
+  wire([P(R - 0.06, tin), O], 0.026, G(6.8), 0.05);
+  for (const t of outs) wire([O, P(R - 0.06, t)], 0.022, G(6.5), 0.05);
+  ray(P(0.9, tin), P(R + 0.03, tin), 0.11, 4.7, 5.8, 0.03);
+  for (const t of outs) ray(P(R + 0.03, t), P(0.98, t), 0.095, 4.6, 5.7, 0.03);
+  star([...O, 0.09], 0.13, G(7), 0.14);
+  ball([...O, 0.09], 0.032, G(7));
 });
 
-// ECLIPSE MONOLITH: obelisk of dark marble split down its length by a blazing slit, an eclipse set in its brow.
+// ECLIPSE MONOLITH: obelisk of dark veined marble eclipsing a light behind it, its outline burning; split by a blazing
+// slit that runs up through the eclipse at its brow to a capstone of pure light.
 crest('eclipsemonolith', () => {
-  // Each half leans out from the foot of the slit, so the blaze widens toward the brow.
-  const g = 0.035, lean = 0.06, y0 = -0.58, side = k => [[k * 0.31, y0], [k * g, y0], [k * g, 0.82], [k * 0.21, 0.54]].map(([x, y]) =>
-    [x + k * Math.sin(lean) * (y - y0), y0 + Math.cos(lean) * (y - y0)]);
+  const y0 = -0.72, g0 = 0.045, g1 = 0.1, yb = 0.82, top = 0.98, Q = [0, 0.4], half = k => [[k * g0, y0], [k * 0.32, y0], [k * 0.22, 0.6], [k * g1, yb]];
+  // The corona round its outline, on its keyline; the foot stays flat and the tip within bounds.
+  const body = [[-0.32, y0], [0.32, y0], [0.22, 0.6], [0, top], [-0.22, 0.6]], rim = (d0, d1) => [d0, d1].map((d, i) => {
+    const P = grow(body, d).map(([x, y]) => [x, Math.min(Math.max(y, y0), 0.97)]);
+    return i ? P.reverse() : P;
+  });
+  plate(rim(0.09, 0.01), 0.06, forge, -0.08, { rd: 0.01 });
+  puff(rim(0.065, 0.005), 0.07, two([0, 0], [0, 1], 4.9, 5.9), -0.06);
+  puff([[[-g0, y0], [g0, y0], [g1, yb], [-g1, yb]]], 0.1, glowAt((x, y) => 4.9 + 0.9 * (y - y0) / 1.5 + 1.9 * Math.max(0, 1 - Math.abs(x) / 0.035)), -0.02);
   for (const k of [-1, 1]) {
-    const L = side(k), slit = L[1], brow = L[2];
-    plate([k < 0 ? L : L.slice().reverse()], 0.16, marble, 0, { rd: 0.02 });
-    trim(loopOf(L), 0.081, 0.012);
-    for (const f of [0.17, 0.5]) {
-      const y = slit[1] + (brow[1] - slit[1]) * f, x = slit[0] + (brow[0] - slit[0]) * f;
-      line([[x + k * 0.03, y, 0.082], [x + k * (0.25 - f * 0.1), y, 0.082]], 0.01);
-    }
+    const L = half(k);
+    plate([k < 0 ? L : L.slice().reverse()], 0.12, marble, 0, { rd: 0.02 });
   }
-  const top = side(1)[2][0] + 0.004;
-  puff([[[-g, y0], [g, y0], [top, 0.82], [-top, 0.82]]], 0.1, fire(5, 7, x => 1.2 - 24 * Math.abs(x)));
-  line([[0, y0 + 0.02, 0.05], [0, 0.82, 0.05]], 0.02, G(7));
-  blade([0, 0.8], [0, 0.95], 0.03, 0.2, G(7));
-  S().ball([0, 0.34, 0.07], [0.13, 0.13, 0.05], black);
-  ring(0.145, 0.022, G(6.5), [0, 0.34, 0.07]);
-  ball([-0.09, 0.43, 0.1], 0.028, G(7));
-  const base = [[-0.42, -0.72], [0.42, -0.72], [0.38, y0], [-0.38, y0]];
-  plate([base], 0.2);
-  trim(loopOf(base), 0.101);
+  puff([[[-g1, yb - 0.01], [g1, yb - 0.01], [0, top - 0.01]]], 0.1, two([0, yb], [0, 1], 5.6, 6.6), 0.0);
+  S().stroke(at([[0, y0 + 0.04], [0, top - 0.08]], 0.06), 0.012, 0.016, G(7));
+  for (let i = 0; i < 8; i++) if (i % 4 !== 2) {
+    const t = i * TAU / 8, r1 = i % 2 ? 0.28 : 0.31;
+    blade([Q[0] + Math.cos(t) * 0.18, Q[1] + Math.sin(t) * 0.18, 0.08], [Q[0] + Math.cos(t) * r1, Q[1] + Math.sin(t) * r1, 0.08], i % 2 ? 0.032 : 0.04, 0.2, G(4.6), G(6.5));
+  }
+  eclipse(Q, 0.17, 2.33, 0.09);
 });
 
-// CHROMATIC PRISM: faceted crystal pyramid hung in forged caliper arms; white light falls on its apex and leaves its
-// base split into three coloured rays.
+// CHROMATIC PRISM: faceted crystal pyramid struck on its brow by a white ray; from its base the light spreads in two
+// wide wings, ember and ice, with a gold drop between them.
 crest('chromaticprism', () => {
-  const hinge = [0, 0.8];
-  for (const k of [-1, 1]) {
-    const arm = bez([k * 0.05, 0.76], [k * 0.62, 0.68], [k * 0.66, 0.06], [k * 0.4, -0.18], 20);
-    S().stroke(at(arm, -0.02), t => 0.045 * (1 - 0.55 * t), 0, forge);
-    for (const z of [0.02, -0.06]) line(at(arm, z), 0.016, gilded, 0.008);
-    blade([k * 0.42, -0.2, 0], [k * 0.33, -0.14, 0], 0.035, 0.2, gilded);
-  }
-  ring(0.09, 0.026, gilded, [...hinge, 0]);
-  ball([...hinge, 0.02], 0.04, forge);
-  blade([0, 0.86], [0, 0.95], 0.03, 0.3, gilded);
-  beam([0, 0.7], [0, 0.48], 0.02, 0.026, G(6), G(7));
-  const tri = [[0, 0.48], [-0.34, -0.16], [0.34, -0.16]];
-  pyramid(tri, 0.14, 0.006, shard(1.5, 7), 0.02);
-  for (const z of [0.024, 0.01]) line(at(loopOf(tri), z), 0.012);
-  [[-0.4, ember], [0, toxic], [0.4, ghost]].forEach(([a, m]) => {
-    const d = a - Math.PI / 2, o = [0, -0.18];
-    S().stroke(at([o, add(o, polar(0.52, d))], 0.03), 0.024, 0.064, { ...m, v: 0.45 });
-    S().stroke(at([o, add(o, polar(0.49, d))], 0.07), 0.01, 0.022, { ...m, v: 0.7 });
+  const tri = [[0, 0.58], [-0.36, 0.02], [0.36, 0.02]], F = [0, 0], h = 0.2, cy = 0.62 / 3;
+  [[ember, 0, 1, 2, -1], [ghost, 0, 1, 2, 1]].forEach(([m, lo, hi, core, k]) => {
+    const mid = -Math.PI / 2 + k * 1.3;
+    inlay(sector(F, 0.12, 0.9, mid - 0.2, mid + 0.2), two(F, polar(1, mid), lo, hi, m), -0.02);
+    S().stroke(at([add(F, polar(0.16, mid)), add(F, polar(0.85, mid))], 0.027), 0.006, 0.02, tone(m, () => core));
   });
+  ray(F, [0, -0.5], 0.075, 4.6, 5.8, -0.02, G(7));
+  plate([grow(tri, 0.045)], 0.1, forge, -0.03);
+  line(at(loopOf(grow(tri, 0.045)), 0.022), 0.011, steel);
+  pyramid(tri, h, 0.006, shard(2.2, 6.8), 0.03);
+  for (const [x, y] of tri) S().stroke([[x, y, 0.05], [0, cy, 0.03 + h]], 0.008, 0.004, G(6.8));
+  ray([-0.6, 0.85], [-0.12, 0.4], 0.05, 6, 6.8, 0.06, G(7));
+  star([-0.1, 0.39, 0.12], 0.13, G(7), 0.14);
 });
 };

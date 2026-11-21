@@ -1213,7 +1213,7 @@ public partial class SplatScene : Node3D
         var school = spell.SchoolOf();
         var model = Model(spell.Key());
         model.Scale = Vector3.One * size;
-        model.SetInstanceShaderParameter("tint", Pal.Of(school, 1).Lerp(Pal.Of(school, 2), 0.72f));
+        model.SetInstanceShaderParameter("tint", Pal.Of(school, 1).Lerp(Pal.Of(school, 2), 0.25f));
         Aura(model, Pal.Of(school, 2).SrgbToLinear() with { A = CrestAura });
         parent.AddChild(model);
         return model;

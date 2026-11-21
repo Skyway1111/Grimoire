@@ -1580,7 +1580,7 @@ public partial class WorldView : SplatScene
             }
             case Spell.PitchFuse:
             {
-                // The crucible pours a rope of tar, ember-beads in it, onto the next tile of the fuse.
+                // The coiled fuse pays out a rope of tar, ember-beads in it, onto the next tile of the fuse.
                 Vector3 Pour(float u) => a.Lerp(g1 + Up(0.04f), u) + Up(1.1f * u * (1 - u));
                 for (int i = 0; i < 16; i++)
                 {
@@ -1593,9 +1593,9 @@ public partial class WorldView : SplatScene
             }
             case Spell.BackdraftCrucible when k < 0.3f:
             {
-                // Heat is drawn off everything in reach into the bell in curling streaks...
+                // Heat is drawn off everything in reach into the crucible's black heart in curling streaks...
                 float u = k / 0.3f;
-                var bell = a - Up(0.25f);
+                var bell = a + Up(0.14f);
                 for (int i = 0; i < 36; i++)
                 {
                     float ang = H(i, seed, 1) * Mathf.Tau, r0 = range * (0.35f + 0.65f * H(i, seed, 2));
@@ -1795,15 +1795,15 @@ public partial class WorldView : SplatScene
             }
             case Spell.AbsoluteZero:
             {
-                // Cold is drawn inward into the chalice in dark blue streaks, then snaps outward white across the reach.
+                // Cold is drawn inward into the void in dark blue streaks, then snaps outward white across the reach.
                 float u = Mathf.Min(1, k / 0.5f);
                 for (int i = 0; i < 44; i++)
                 {
                     float ang = H(i, seed, 1) * Mathf.Tau + u * 1.2f, r0 = range * (0.4f + 0.6f * H(i, seed, 2));
-                    Vector3 P(float v) => g0.Lerp(a - Up(0.2f), v * v) + Radial(ang - v * 1.2f) * r0 * (1 - v) + Up(0.2f + 0.4f * H(i, seed, 3) * (1 - v));
+                    Vector3 P(float v) => g0.Lerp(a, v * v) + Radial(ang - v * 1.2f) * r0 * (1 - v) + Up(0.2f + 0.4f * H(i, seed, 3) * (1 - v));
                     ink.Stroke(P(Mathf.Max(0, u - 0.12f)), P(u), 0.022f, I(Ramp.Frost, 0.6f + 0.38f * u, 2 * (1 - u * u)));
                 }
-                ink.Dot(a - Up(0.2f), 0.05f + 0.12f * u * fade, I(Ramp.Frost, 0.99f));
+                ink.Dot(a, 0.05f + 0.12f * u * fade, I(Ramp.Frost, 0.99f));
                 AddLight(a, 3, SchoolLight(School.Frost), 1.4f * u * fade, 9);
                 if (k > 0.45f)
                 {
@@ -2107,7 +2107,8 @@ public partial class WorldView : SplatScene
             }
             case Spell.EclipseMonolith:
             {
-                // A lance of starlight across the whole map, fired from a dark eclipse ringed in fire.
+                // A lance of starlight across the whole map, fired from the eclipse at the monolith's brow.
+                a += Up(0.4f);
                 var end = g1 + Up(0.6f);
                 var dir = (end - a).Normalized();
                 float girth = 0.06f * (1 - k * k) + 0.01f;

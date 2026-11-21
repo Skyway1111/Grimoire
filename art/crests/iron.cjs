@@ -1,156 +1,176 @@
-// Iron crests, one per spell (towers.md), and the props its spells leave in the world.
+// Iron crests, one per spell (towers.md): honed steel that flashes in the crest's key light, on black forged iron set
+// with polished rivets; white-hot only on edges and where the metal is fresh from the fire. Motif: the blade and the rivet.
 module.exports = (kit, C) => {
-const { crest, forge, gilded, pitch, jewel, ice, bez, sym, circ, at, loopOf, plate, puff, ring, ball, gem, trim, line, blade, G, steel, S } = C;
+const { crest, gilded, tone, sig, circ, at, loopOf, plate, ball, ring, line, G, S, outline, grow, wire, bez, sym } = C;
 // The kit's crystal has no side axis for an axis straight along Z: lean such a one a hair off it.
 const crystal = (a, b, ...o) => C.crystal(a, Math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-6 ? [b[0] + 1e-3, b[1], b[2]] : b, ...o);
-const { TAU, bake, darkIron, darkStone, silver, bronze } = kit;
-const P2 = (r, a, cx = 0, cy = 0) => [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
+const { TAU, bake, darkIron, darkStone, silver, bronze, finish, metal } = kit;
 const add = (a, b, k = 1) => a.map((v, i) => v + (b[i] ?? 0) * k);
-const unit = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
+const polar = (c, r, a) => [c[0] + Math.cos(a) * r, c[1] + Math.sin(a) * r];
+
+// Iron's own metal: a neutral mirror steel (the kit's silver runs teal), for rivets and rings.
+const chrome = finish('steel', metal(0x06080c, 0x131820, 0x2a323e, 0x525c6a, 0x8a94a2, 0xc6ced8, 0xf4f7fa));
+const stud = { ...chrome, mod: () => 0.2 };
+// Black forged iron burns at the bottom of the glow ramp: neither moon nor lantern can warm it, and the aura outlines it.
+const jet = G(0.5), coarse = () => ({ res: S().res * 2 }); // flat black needs few splats
+// Honed steel: each facet takes the stop its slant to the key light (upper left) gives, or the heat at (x, y) if hotter.
+const key = (nx, ny, nz) => Math.max(0, 0.5 * ny - 0.42 * nx + 0.76 * Math.abs(nz)) ** 1.6;
+const honed = heat => tone(sig, (nx, ny, nz, x, y) => Math.max(2.5 + 4.5 * key(nx, ny, nz), heat ? heat(x, y) : 0));
+const steel = honed();
+// Steel turned on a lathe and cut into flutes n to the half turn: the key light reads each flute flat.
+const fluted = (n, lo = 1.5, hi = 7) => tone(sig, (nx, ny, nz) => {
+  const r = Math.hypot(nx, nz), a = Math.round(Math.atan2(nx, nz) / (Math.PI / n)) * Math.PI / n;
+  return lo + (hi - lo) * key(Math.sin(a) * r, ny, Math.cos(a) * r);
+});
+// A convex outline raised to a ridge: each edge's face climbs inward at slope s; edges flagged in `open` stand upright
+// (where the pieces of a longer blade meet).
+const facet = (P, m, z = 0, s = 0.9, open = []) => {
+  const n = P.length, cx = P.reduce((a, p) => a + p[0], 0) / n, cy = P.reduce((a, p) => a + p[1], 0) / n;
+  const o = Math.sign(P.reduce((a, p, i) => a + p[0] * P[(i + 1) % n][1] - P[(i + 1) % n][0] * p[1], 0));
+  const planes = [{ n: [0, 0, -1], d: 0.02 }];
+  let size = 0;
+  P.forEach((p, i) => {
+    const q = P[(i + 1) % n], dx = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dx, dy);
+    size = Math.max(size, Math.hypot(p[0] - cx, p[1] - cy));
+    if (l < 1e-6) return;
+    const ox = dy / l * o, oy = -dx / l * o, e = ox * (p[0] - cx) + oy * (p[1] - cy), k = open[i] ? 0 : s, L = Math.hypot(k, 1);
+    planes.push(k ? { n: [k * ox / L, k * oy / L, 1 / L], d: k * e / L } : { n: [ox, oy, 0], d: e });
+  });
+  const solid = S().poly([cx, cy, z], planes, m);
+  for (const f of solid.faces) f.r = size * 1.2;
+  solid.br = size + 0.4;
+};
+// A blade along a spine at half-width w(t): quads that each ridge like `facet`, so the ridge follows the spine; on its
+// black keyline unless kl is 0.
+const strip = (sp, w, m, z = 0, s = 0.9, kl = 0.024) => {
+  const O = outline(sp, w), n = sp.length;
+  if (kl) plate([grow(O, kl)], 0.05, jet, z - 0.04, { rd: 0.008 });
+  for (let i = 0; i < n - 1; i++) facet([O[i], O[i + 1], O[2 * n - 2 - i], O[2 * n - 1 - i]], m, z, s, [false, true, false, true]);
+};
+// A convex blade on its black keyline.
+const edged = (P, m = steel, z = 0, s = 0.9, open) => {
+  plate([grow(P, 0.026)], 0.05, jet, z - 0.04, { rd: 0.008 });
+  facet(P, m, z, s, open);
+};
+const rivet = (p, r = 0.028) => ball([p[0], p[1], p[2] ?? 0.07], r, stud);
+// A cold bright edge round black iron (lit chrome would take a lantern's warmth).
+const edge = G(5), rim = (P, z, r = 0.01) => line(at(loopOf(P), z), r, edge);
+
+// CRUCIBLE SPIKE: a crown of five honed lances, the middle one tallest, thrust up through a pointed collar of black
+// iron; white-hot where they break through.
+crest('cruciblespike', () => {
+  const top = x => -0.15 + 0.05 * (1 - (x / 0.54) ** 2), heat = (x, y) => 7.6 - 20 * (y - top(x) - 0.03);
+  [-2, -1, 0, 1, 2].forEach(k => {
+    const a = k * 0.13, L = [1.12, 0.98, 0.8][Math.abs(k)], hw = [0.1, 0.08, 0.07][Math.abs(k)], b = [k * 0.18, -0.25];
+    const P = (r, w = 0) => [b[0] + Math.sin(a) * r - Math.cos(a) * w, b[1] + Math.cos(a) * r + Math.sin(a) * w];
+    edged([P(0, -0.04), P(L - 0.3, -hw), P(L), P(L - 0.3, hw), P(0, 0.04)], honed(heat), 0, 1.1);
+  });
+  const collar = [...Array.from({ length: 13 }, (_, i) => { const x = -0.54 + 1.08 * i / 12; return [x, top(x)]; }), [0.46, -0.35], [0, -0.59], [-0.46, -0.35]];
+  plate([collar], 0.16, jet, 0.06, coarse());
+  line(at(collar.slice(0, 13).map(([x, y]) => [x * 0.97, y - 0.012]), 0.146), 0.014, G(7));
+  rim(collar, 0.146);
+  for (const x of [-0.36, -0.18, 0, 0.18, 0.36]) rivet([x, -0.26 - 0.08 * (1 - Math.abs(x) / 0.36), 0.15], 0.032);
+});
+
+// CALTROP FORGE: a great four-point caltrop of honed steel riveted at its heart, set across a toothed black gear with a
+// white-hot seam.
+crest('caltropforge', () => {
+  const O = [0, 0.1], n = 12, Ri = 0.42, Ro = 0.52, Rt = 0.64, step = TAU / n, gear = [];
+  for (let i = 0; i < n; i++) {
+    const a = Math.PI / 2 + i * step;
+    gear.push(polar(O, Ro, a - 0.5 * step), polar(O, Ro, a - 0.3 * step), polar(O, Rt, a - 0.17 * step), polar(O, Rt, a + 0.17 * step), polar(O, Ro, a + 0.3 * step));
+  }
+  plate([gear], 0.12, jet, 0, coarse());
+  rim(gear, 0.062);
+  line(at(loopOf(circ(...O, Ri - 0.004, 56)), 0.065), 0.011, edge);
+  wire(loopOf(circ(...O, Ri - 0.05, 56)), 0.012, G(6), 0.0);
+  for (let i = 0; i < n; i++) rivet([...polar(O, (Ro + Rt) / 2 + 0.005, Math.PI / 2 + i * step), 0.07], 0.024);
+  for (let i = 0; i < 4; i++) {
+    const a = Math.PI / 4 + i * Math.PI / 2;
+    edged([polar(O, 0.19, a - Math.PI / 2), polar(O, 0.93, a), polar(O, 0.19, a + Math.PI / 2)], steel, 0.06, 1.0, [false, false, true]);
+  }
+  ball([...O, 0.22], 0.07, stud);
+  ball([...O, 0.29], 0.022, G(7));
+});
+
+// CHAIN HARPOON: a barbed harpoon of honed steel flung corner to corner through a hoop of heavy chain round a black heart.
+crest('chainharpoon', () => {
+  const A = [-0.7, -0.6], B = [0.76, 0.88], L = Math.hypot(B[0] - A[0], B[1] - A[1]), u = [(B[0] - A[0]) / L, (B[1] - A[1]) / L], nn = [-u[1], u[0]];
+  const on = (s, k = 0) => [A[0] + u[0] * s * L + nn[0] * k, A[1] + u[1] * s * L + nn[1] * k];
+  // the shaft and its butt ring
+  strip([on(0.02), on(0.72)], () => 0.032, steel, 0, 1.0);
+  for (const s of [0.1, 0.6]) S().stroke(at([on(s - 0.012), on(s + 0.012)], 0.03), 0.045, 0.045, stud);
+  ring(0.06, 0.02, stud, [...on(-0.03), 0]);
+  // the head: a leaf blade and two barbs swept back
+  edged([on(0.68, -0.03), on(0.8, -0.13), on(1), on(0.8, 0.13), on(0.68, 0.03)], steel, 0.03, 1.0);
+  for (const k of [-1, 1]) edged([on(0.8, k * 0.13), on(0.71, k * 0.05), on(0.62, k * 0.22)], steel, 0.02, 1.0);
+  line(at([on(0.8, 0), on(0.985, 0)], 0.1), 0.01, G(7));
+  rivet([...on(0.69), 0.06], 0.036);
+  // the hoop of chain, passing over the shaft above and under it below
+  const M = on(0.36), R = 0.36, al = Math.atan2(u[1], u[0]), N = 14;
+  plate([circ(...M, R + 0.03, 40)], 0.04, jet, -0.09, coarse());
+  for (let i = 0; i < N; i++) {
+    const p = (i + 0.5) * TAU / N + al, c = [...polar(M, R, p), 0.07 * Math.cos(p - al)], t = [-Math.sin(p), Math.cos(p), 0];
+    const e = i % 2 ? [0, 0, 1] : [Math.cos(p), Math.sin(p), 0];
+    link(add(c, [0, 0, -0.05]), t, e, 0.22, 0.13, 0.04, jet);
+    link(c, t, e, 0.22, 0.13, 0.026, steel);
+  }
+});
+
+// GUILLOTINE PENDULUM: a pointed gallows arch of black iron, a crescent blade of honed steel swinging from its peak, its
+// edge white-hot.
+crest('guillotinependulum', () => {
+  const y0 = 0.1, c = 0.24, X = 0.56, foot = -0.54;
+  const arc = (R, k, N = 14) => { const a0 = Math.acos(-(c) / R); return Array.from({ length: N }, (_, i) => { const a = Math.PI + (a0 - Math.PI) * i / (N - 1); return [k * (c + R * Math.cos(a)), y0 + R * Math.sin(a)]; }); };
+  const Ro = c + X + 0.065, Ri = c + X - 0.065;
+  // the arch, filled black: a void the blade swings in
+  const outer = [[-(X + 0.065), foot], ...arc(Ro, 1), ...arc(Ro, -1).reverse().slice(1), [X + 0.065, foot], [X, foot - 0.1]];
+  const slab = [...outer, [X - 0.065, foot], [-(X - 0.065), foot], [-X, foot - 0.1]];
+  plate([slab], 0.14, jet, 0, coarse());
+  rim(slab, 0.072);
+  line(at([[X - 0.065, foot + 0.02], ...arc(Ri, -1), ...arc(Ri, 1).reverse(), [-(X - 0.065), foot + 0.02]], 0.072), 0.011, edge);
+  for (const k of [-1, 1]) for (const y of [-0.38, -0.12]) rivet([k * X, y, 0.075], 0.03);
+  arc(c + X, 1, 7).slice(1, 6).forEach(([x, y]) => { rivet([x, y, 0.075], 0.03); rivet([-x, y, 0.075], 0.03); });
+  // the pendulum: a rod from the peak, the crescent swung a little off true
+  const P0 = [0, 0.74], b = 0.08, d = [Math.sin(b), -Math.cos(b)], H = [P0[0] + d[0] * 0.78, P0[1] + d[1] * 0.78], R1 = 0.46, t0 = 0.24, ad = Math.atan2(d[1], d[0]) + 0.22, C0 = polar(H, R1 - t0, ad + Math.PI);
+  strip([P0, H], () => 0.036, steel, 0.07, 1.0, 0);
+  rivet([...P0, 0.13], 0.045);
+  const N = 18, ph = 1.05;
+  const outerB = Array.from({ length: N + 1 }, (_, i) => polar(C0, R1, ad - ph + 2 * ph * i / N));
+  const innerB = Array.from({ length: N + 1 }, (_, i) => { const f = (i / N) * 2 - 1, t = t0 * Math.max(0, 1 - f * f) ** 0.7; return polar(C0, R1 - t, ad - ph + 2 * ph * i / N); });
+  for (let i = 0; i < N; i++) facet([innerB[i], outerB[i], outerB[i + 1], innerB[i + 1]], steel, 0.08, 1.0, [true, false, true, false]);
+  line(at(outerB, 0.094), 0.02, G(7));
+  rivet([...H, 0.17], 0.036);
+});
+
+// ANVIL BELL: a fluted bell of honed steel hung under a black anvil, horn to the left, heel to the right; white-hot at
+// its lip, its note rolling off both sides in white arcs.
+crest('anvilbell', () => {
+  const bell = [[0, 0.38], [0.12, 0.37], [0.19, 0.31], [0.21, 0.16], [0.23, -0.04], [0.28, -0.21], [0.36, -0.32], [0.45, -0.4], [0.45, -0.45], [0, -0.45]];
+  S().revolve([bell], [0, 0, 0], fluted(5, 1.5, 7));
+  plate([grow(sym(bell.slice(1, -1)), 0.028)], 0.06, jet, -0.05, { rd: 0.008, ...coarse() });
+  line([[-0.44, -0.425, 0.46], [0.44, -0.425, 0.46]], 0.014, G(7));
+  ball([0, -0.56, 0.1], 0.06, steel);
+  // the anvil: horn to the left, heel to the right, its struck face a white-hot line
+  const anvil = [[-0.66, 0.6], ...bez([-0.66, 0.6], [-0.48, 0.5], [-0.3, 0.5], [-0.22, 0.48], 6).slice(1), [-0.12, 0.44], [-0.2, 0.36], [0.2, 0.36], [0.12, 0.44], [0.3, 0.48], [0.42, 0.5], [0.44, 0.64], [-0.3, 0.64]];
+  plate([anvil], 0.16, jet, 0.06);
+  rim(anvil, 0.142);
+  line([[-0.62, 0.62, 0.145], [-0.3, 0.645, 0.145], [0.42, 0.645, 0.145]], 0.016, G(7));
+  for (const x of [-0.1, 0.1]) rivet([x, 0.4, 0.15], 0.026);
+  for (const x of [0.06, 0.26]) rivet([x, 0.56, 0.15], 0.028);
+  for (const k of [-1, 1]) [[0.6, 6.5], [0.74, 6], [0.88, 5.5]].forEach(([r, g]) =>
+    wire(Array.from({ length: 13 }, (_, i) => polar([0, -0.05], r, (k < 0 ? Math.PI : 0) + (i / 12 - 0.5) * 0.95)), 0.02, G(g), 0.02));
+});
+
 // Stadium chain link centred at c: long axis d, short axis e (unit 3-vectors), wire radius r.
-const link = (c, d, e, L, W, r, m) => {
+function link(c, d, e, L, W, r, m) {
   const half = (L - W) / 2, pts = [];
   for (const s of [1, -1]) for (let i = 0; i <= 8; i++) {
     const a = -Math.PI / 2 + Math.PI * i / 8;
     pts.push(add(add(c, d, s * (half + W / 2 * Math.cos(a))), e, s * W / 2 * Math.sin(a)));
   }
-  S().tube([...pts, pts[0]], r, r, m);
-};
-// Chain along a polyline in the crest plane: links alternate flat and edge-on.
-const chain = (pts, L, W, r, m) => {
-  const segs = pts.slice(1).map((p, i) => [pts[i], p, Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1])]);
-  const total = segs.reduce((a, s) => a + s[2], 0), n = Math.max(1, Math.round(total / (L * 0.72)));
-  for (let k = 0; k < n; k++) {
-    let d = (k + 0.5) * total / n, i = 0;
-    while (i < segs.length - 1 && d > segs[i][2]) d -= segs[i++][2];
-    const [a, b, l] = segs[i], u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l, 0], c = [a[0] + u[0] * d, a[1] + u[1] * d, a[2] ?? 0];
-    link(c, u, k % 2 ? [0, 0, 1] : [-u[1], u[0], 0], L, W, r, m);
-  }
-};
-// Caltrop: three spikes splayed in the plane at angle a and one at the viewer.
-const caltrop = (c, L, a, m, w = 0.045) => {
-  for (let i = 0; i < 3; i++) crystal(c, add(c, [...P2(L, a + i * TAU / 3), -0.25 * L]), w, w * 0.8, 0.18, m);
-  crystal(c, add(c, [0, 0, L]), w, w, 0.18, m);
-};
-
-// CRUCIBLE SPIKE: five forged lances erupting as a crown from a double-horned anvil, white-hot where they break through.
-crest('cruciblespike', () => {
-  const half = [[0, -0.12], [0.4, -0.12], ...bez([0.4, -0.12], [0.6, -0.12], [0.76, -0.15], [0.88, -0.22], 7).slice(1),
-    ...bez([0.88, -0.22], [0.68, -0.26], [0.42, -0.27], [0.24, -0.34], 7).slice(1), [0.19, -0.45], [0.3, -0.53], [0.4, -0.64], [0, -0.64]];
-  const anvil = sym(half);
-  plate([anvil], 0.18);
-  trim(loopOf(anvil), 0.092, 0.015);
-  for (const z of [0.092, -0.092]) line([[-0.44, -0.165, z], [0.44, -0.165, z]], 0.02, G(6));
-  gem([0, -0.45, 0.09], 0.06, jewel);
-  [[-2, 0.56], [-1, 0.76], [0, 0.95], [1, 0.76], [2, 0.56]].forEach(([k, h]) => {
-    const b = [k * 0.13, -0.16], t = [k * 0.31, h], u = unit([t[0] - b[0], t[1] - b[1]]), n = [-u[1], u[0]], neck = add(b, u, Math.hypot(t[0] - b[0], t[1] - b[1]) * 0.56);
-    S().tube(at([b, neck]), 0.034, 0.028, forge);
-    crystal(add(neck, u, -0.04), t, k ? 0.07 : 0.09, 0.05, 0.28, ice);
-    for (const z of [0.04, -0.04]) line([[...add(neck, n, -0.06), z], [...add(neck, n, 0.06), z]], 0.016);
-    ball([...add(b, u, 0.07), 0.035], 0.022);
-  });
-});
-
-// CALTROP FORGE: a ratchet ring of raked iron teeth round a squat hopper of molten iron, spilling glowing caltrops.
-crest('caltropforge', () => {
-  const n = 11, Ro = 0.62, Ri = 0.47, Rt = 0.84, step = TAU / n, outer = [];
-  for (let i = 0; i < n; i++) {
-    const a = Math.PI / 2 + i * step;
-    for (let j = 0; j <= 3; j++) outer.push(P2(Ro, a + step * 0.22 * j / 3));
-    outer.push(P2((Ro + Rt) / 2 + 0.03, a + step * 0.62), P2(Rt, a + step * 0.98), P2(Ro, a + step * 0.98));
-  }
-  plate([outer, circ(0, 0, Ri, 56).reverse()], 0.12, forge, 0, { res: S().res * 1.5 });
-  trim(loopOf(outer), 0.062, 0.009, steel);
-  trim(loopOf(circ(0, 0, Ri, 56)), 0.062, 0.014);
-  trim(loopOf(circ(0, 0, Ro - 0.035, 56)), 0.062, 0.01);
-  const hop = sym([[0, 0.36], [0.36, 0.36], [0.36, 0.28], [0.11, 0.0], [0.09, -0.12], [0, -0.12]]);
-  plate([hop], 0.16);
-  trim(loopOf(hop), 0.082, 0.012);
-  puff([sym([[0, 0.27], [0.26, 0.27], [0.07, 0.03], [0, 0.03]])], 0.22, C.fire(3, 6, (x, y) => 1.6 - y * 8));
-  caltrop([0, -0.27, 0.03], 0.17, Math.PI / 2, ice, 0.07);
-  caltrop([-0.28, -0.12, 0.0], 0.1, 0.5, G(6), 0.05);
-  caltrop([0.28, -0.12, 0.0], 0.1, -0.5 + Math.PI / 3, G(6), 0.05);
-});
-
-// CHAIN HARPOON: a barbed gilt harpoon flung across the crest, its glowing chain swinging back to a cranked winch drum.
-crest('chainharpoon', () => {
-  const T = [-0.64, -0.42], P = [0.64, 0.8], u = unit([P[0] - T[0], P[1] - T[1]]), n = [-u[1], u[0]], len = Math.hypot(P[0] - T[0], P[1] - T[1]);
-  const on = (s, k = 0) => add(add(T, u, s * len), n, k);
-  // the winch: a chained drum on a forged yoke, its crank thrown back
-  const D = [0.42, -0.36], R = 0.22;
-  const yoke = [[D[0] - 0.08, D[1]], [D[0] + 0.08, D[1]], [D[0] + 0.2, -0.64], [D[0] - 0.2, -0.64]];
-  plate([yoke], 0.12, pitch, -0.08);
-  trim(loopOf(yoke), -0.02, 0.01);
-  plate([circ(...D, R, 40)], 0.18);
-  trim(loopOf(circ(...D, R - 0.05, 32)), 0.092, 0.012);
-  chain(at([...circ(...D, R + 0.02, 18, Math.PI * 0.9, Math.PI * 2.75), P2(R + 0.02, Math.PI * 0.75, ...D)], 0.02), 0.1, 0.06, 0.016, G(5.5));
-  S().tube(at([D, [0.66, -0.2], [0.66, -0.2, 0.1]], 0.1), 0.026, 0.022, forge);
-  ball([0.66, -0.2, 0.14], 0.045);
-  gem([...D, 0.1], 0.06, jewel);
-  // the chain paying out to the harpoon's eye
-  chain(at([P2(R + 0.02, Math.PI * 0.75, ...D), [0.0, -0.5], [-0.3, -0.56], on(-0.04)], 0.03), 0.1, 0.06, 0.016, G(5.5));
-  // the harpoon
-  S().tube(at([on(0), on(0.72)]), 0.036, 0.03, forge);
-  for (const s of [0.12, 0.36, 0.58]) for (const z of [0.036, -0.036]) line([[...on(s, -0.05), z], [...on(s, 0.05), z]], 0.016);
-  ring(0.055, 0.018, gilded, [...on(-0.04), 0]);
-  crystal(on(0.64), P, 0.13, 0.07, 0.3, gilded);
-  for (const z of [0.04, -0.04]) line([[...on(0.72), z], [...on(0.93), z]], 0.016, G(6.5), 0.004);
-  for (const k of [-1, 1]) blade(on(0.72, k * 0.06), on(0.5, k * 0.24), 0.06, 0.25, gilded, G(6));
-});
-
-// GUILLOTINE PENDULUM: a towering gallows-arch, the slanted cleaver hung beneath its beam above the headsman's block.
-crest('guillotinependulum', () => {
-  const frame = sym([[0, 0.95], ...bez([0, 0.95], [0.22, 0.86], [0.46, 0.74], [0.46, 0.52], 8).slice(1), [0.46, -0.54], [0.54, -0.64], [0.24, -0.64], [0.32, -0.54],
-    [0.32, 0.44], ...bez([0.32, 0.44], [0.32, 0.6], [0.18, 0.7], [0, 0.76], 7).slice(1)]);
-  plate([frame], 0.16);
-  trim(loopOf(frame), 0.082, 0.014);
-  for (const k of [-1, 1]) for (const z of [0.082, -0.082]) line([[k * 0.39, 0.4, z], [k * 0.39, -0.5, z]], 0.016, G(5));
-  const beam = [[-0.33, 0.52], [0.33, 0.52], [0.33, 0.42], [-0.33, 0.42]];
-  plate([beam], 0.18, pitch);
-  gem([0, 0.82, 0.07], 0.055, jewel);
-  // the cleaver: a weighted head and a slanted edge that gleams
-  plate([[[-0.24, 0.42], [0.24, 0.42], [0.24, 0.32], [-0.24, 0.32]]], 0.12, pitch);
-  for (const x of [-0.16, 0, 0.16]) ball([x, 0.37, 0.065], 0.02);
-  const cleaver = [[-0.27, 0.32], [0.27, 0.32], [0.27, 0.12], [-0.27, -0.06]];
-  plate([cleaver], 0.06, forge);
-  trim([[-0.27, -0.06], [-0.27, 0.32], [0.27, 0.32], [0.27, 0.12]], 0.032, 0.01, steel);
-  plate([[[-0.27, -0.06], [0.27, 0.12], [0.27, 0.06], [-0.27, -0.12]]], 0.03, steel);
-  S().stroke([[-0.29, -0.115, 0], [0.29, 0.075, 0]], 0.022, 0.022, G(6.5));
-  // the block, its lunette notch, and the crank wheel on the right post
-  plate([[[-0.32, -0.3], [-0.1, -0.3], ...circ(0, -0.3, 0.1, 12, Math.PI, TAU).slice(1), [0.1, -0.3], [0.32, -0.3], [0.32, -0.46], [-0.32, -0.46]]], 0.14, pitch);
-  trim([[-0.32, -0.3], [-0.1, -0.3], ...circ(0, -0.3, 0.1, 12, Math.PI, TAU).slice(1), [0.1, -0.3], [0.32, -0.3]], 0.072, 0.01);
-  ring(0.15, 0.024, forge, [0.6, 0.04, 0]);
-  for (let i = 0; i < 6; i++) S().stroke([[0.6, 0.04, 0], [...P2(0.15, i * TAU / 6, 0.6, 0.04), 0]], 0.012, 0.012, steel);
-  ball([0.6, 0.04, 0.03], 0.034);
-  S().tube([[...P2(0.15, 0.6, 0.6, 0.04), 0.02], [...P2(0.15, 0.6, 0.6, 0.04), 0.1]], 0.016, 0.016, forge);
-});
-
-// ANVIL BELL: a cracked iron bell with bronze bands hung in a horned yoke, the ring rolling off it in arcs.
-crest('anvilbell', () => {
-  const side = [...bez([0, 0.36], [0.16, 0.36], [0.22, 0.3], [0.22, 0.18], 7), ...bez([0.22, 0.18], [0.22, -0.12], [0.36, -0.3], [0.5, -0.45], 9).slice(1)];
-  const w = y => { for (let i = 1; i < side.length; i++) { const [x0, y0] = side[i - 1], [x1, y1] = side[i]; if ((y - y0) * (y - y1) <= 0) return x0 + (x1 - x0) * (y - y0) / ((y1 - y0) || 1); } return 0; };
-  const bell = sym([...side, [0.47, -0.5], [0.24, -0.47], [0, -0.46]]);
-  plate([bell], 0.2, forge, 0, { rd: 0.04 });
-  trim(side.slice(1), 0.101, 0.014);
-  trim(side.slice(1).map(([x, y]) => [-x, y]), 0.101, 0.014);
-  const band = (y0, y1) => { const pts = []; for (let i = 0; i <= 6; i++) { const y = y0 + (y1 - y0) * i / 6; pts.push([w(y) + 0.01, y]); } return sym([[0, y1], ...pts.reverse(), [0, y0]]); };
-  plate([band(-0.47, -0.37)], 0.23, bronze, 0, { rd: 0.02 });
-  plate([band(0.12, 0.18)], 0.23, bronze, 0, { rd: 0.02 });
-  for (const z of [0.104, -0.104]) line([[0.13, -0.36, z], [0.04, -0.24, z], [0.09, -0.14, z], [-0.02, 0.0, z], [0.03, 0.08, z]], 0.022, G(6.5), 0.008);
-  ball([0, -0.52, 0], 0.055, forge);
-  ring(0.05, 0.018, gilded, [0, 0.42, 0]);
-  // horned yoke
-  plate([[[-0.5, 0.56], [0.5, 0.56], [0.46, 0.46], [-0.46, 0.46]]], 0.16, pitch);
-  for (const k of [-1, 1]) {
-    const sp = bez([k * 0.42, 0.51], [k * 0.72, 0.5], [k * 0.82, 0.7], [k * 0.6, 0.92], 14);
-    puff([C.ribbon(sp, t => 0.06 * (1 - t) + 0.008)], 0.13, forge);
-    line(at(sp.slice(1, -1), 0.04), 0.009, gilded, 0.004);
-    S().tube(at([[k * 0.3, 0.46], [k * 0.2, 0.3]]), 0.02, 0.016, forge);
-    // the ring rolling off the bell
-    for (const [r, g] of [[0.62, 5.5], [0.74, 4.8], [0.86, 4]])
-      line(Array.from({ length: 9 }, (_, i) => P2(r, (k < 0 ? Math.PI : 0) + (i / 8 - 0.5) * 0.7 * (0.62 / r) * 1.4, 0, -0.08)), 0.018, G(g), 0.008);
-  }
-});
+  S().stroke([...pts, pts[0]], r, r, m);
+}
 
 // Props, in real materials. 1 unit is a map tile; +Z is forward.
 const prop = (name, res, draw, o) => bake(name, res, s => { C.use(s); draw(s); }, o);
