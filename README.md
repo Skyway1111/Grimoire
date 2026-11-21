@@ -41,7 +41,7 @@ godot --path game -- --autoplay 1-1 "key:G;tap:882,194;at:300,330"       # also 
 
 Terrain, sculptures, and actors are Gaussian splats: samples of a sculpted surface, drawn as discs in one opaque pass. A splat sinks away from the eye toward its rim, so each pixel shows the splat whose center lies nearest it. The water and recessed portal irises are 3D meshes.
 
-The look is pixels and ink. The 3D view is drawn in about 430 rows, each pixel a whole number of screen pixels, through AgX. A surface takes three tones of its material's ramp, hatched where it passes from shade to mid and stippled from mid to light. `ink_post.gdshader` reads normals from the low bits of the color buffer to ink each form's outline, and adds mist, light scattering, shafts, and heat shimmer. Stone, soil, and leaf share one cold ramp family. Warm and saturated color belongs to flame and magic.
+The look is gilded moonmist: painterly pixel and ink. The 3D view is drawn in about 540 rows, each pixel a whole number of screen pixels, through AgX. A surface takes a continuous wet-edge watercolor wash along its ramp, hue-shifted toward indigo shadows, emerald flora, and warm moonlit highlights, while lantern and spell lights stain surrounding wet stone. `ink_post.gdshader` applies depth-safe Kuwahara brushwork, reads normals from the low bits of the color buffer for variable-weight calligraphic ink and wet bevels, and adds mist, moon shafts, light scattering, and heat shimmer. `display.gdshader` keeps art pixels razor-sharp at native display resolution while adding smooth warm optical bloom and subtle paper tooth.
 
 `art/bake.cjs` stores each splat's ramp, sky light, openness, octahedral normal, curvature, and light slope in the INK5 catalog. The moon, lanterns, and up to 16 spell lights illuminate each material according to its `FINISH`. A tile texture applies water, rime, scorch, and mire directly to the flagstones.
 
@@ -60,7 +60,7 @@ node art/bake.cjs                                      # INK_OUT=<file> writes e
 godot --path game -- --gallery hollow,king 0.3 0.35    # keys in a row under game light; yaw, pitch[, span]
 godot --path game -- --catalog <file> ...              # play with another catalog
 godot --path game -- ... --shot out.png 5              # any mode: save the window after 5 s, print frame and GPU time
-godot --path game -- ... --rows 300 --fov 0            # any mode: rows of pixels (default 430); lens in degrees (default 24, 0 = orthographic)
+godot --path game -- ... --rows 300 --fov 0            # any mode: rows of pixels (default 540); lens in degrees (default 22, 0 = orthographic)
 godot --path game -- ... --debug 1                     # any mode: 1 surface normals, 2 the air alone
 ```
 

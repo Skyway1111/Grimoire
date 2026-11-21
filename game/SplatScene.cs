@@ -46,7 +46,7 @@ public partial class SplatScene : Node3D
         foreach (var (node, levels) in detailed) node.Multimesh = levels[detail];
     }
     static ArrayMesh? splatMesh;
-    static ShaderMaterial gaussian = null!, radiance = null!, umbra = null!, inkPost = null!, irisMaterial = null!;
+    static ShaderMaterial gaussian = null!, radiance = null!, umbra = null!, inkPost = null!, irisMaterial = null!, displayMat = null!;
     const string Assets = "res://splats/";
 
     // One triangle with inradius 0.5 per splat: at art resolution vertices cost more than the corner fragments it wastes.
@@ -62,17 +62,17 @@ public partial class SplatScene : Node3D
     }
 
     /// Rows of pixels the 3D view is drawn in, about: each is a whole number of screen pixels. --rows sets it.
-    public static float Rows = 430;
+    public static float Rows = 540;
     /// Field of view of the telephoto lens in degrees; 0 is orthographic. --fov sets it.
-    public static float Fov = 24;
+    public static float Fov = 22;
     /// --debug view of the resolve pass: 1 shows the surface normals, 2 the air alone.
     public static int Debug;
 
-    // Night exposure through AgX: only light sources pass the glow threshold, so bloom is the colored aura of a white-hot core.
+    // Night exposure through AgX: airy moonlight with warm bloom around light sources and spells.
     static readonly Godot.Environment Night = new() {
-        BackgroundMode = Godot.Environment.BGMode.Color, BackgroundColor = new Color("010205"),
-        TonemapMode = Godot.Environment.ToneMapper.Agx, TonemapExposure = 1.25f, TonemapWhite = 6,
-        GlowEnabled = true, GlowIntensity = 0.55f, GlowStrength = 1.0f, GlowBloom = 0, GlowHdrThreshold = 1.15f, GlowHdrScale = 1.6f,
+        BackgroundMode = Godot.Environment.BGMode.Color, BackgroundColor = new Color("050916"),
+        TonemapMode = Godot.Environment.ToneMapper.Agx, TonemapExposure = 1.35f, TonemapWhite = 6,
+        GlowEnabled = true, GlowIntensity = 0.48f, GlowStrength = 1.0f, GlowBloom = 0.03f, GlowHdrThreshold = 1.06f, GlowHdrScale = 1.6f,
         GlowHdrLuminanceCap = 24, GlowBlendMode = Godot.Environment.GlowBlendModeEnum.Additive
     };
 
@@ -92,11 +92,16 @@ public partial class SplatScene : Node3D
     }
 
     /// Renders the scene inside host in pixels a whole number of screen pixels wide, about Rows rows of them.
+    /// Linear filtering feeds display.gdshader's smooth native-res optical bloom while base pixels snap to texel centers.
     public static void Mount(Control host, SplatScene scene)
     {
         var viewport = new SubViewport { OwnWorld3D = true };
         viewport.AddChild(scene);
-        var holder = new SubViewportContainer { TextureFilter = CanvasItem.TextureFilterEnum.Nearest, MouseFilter = Control.MouseFilterEnum.Ignore };
+        displayMat ??= new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "display.gdshader") };
+        var holder = new SubViewportContainer {
+            TextureFilter = CanvasItem.TextureFilterEnum.Linear, MouseFilter = Control.MouseFilterEnum.Ignore,
+            Material = displayMat
+        };
         holder.AddChild(viewport);
         host.AddChild(holder);
         void Fit()
@@ -587,7 +592,7 @@ public partial class SplatScene : Node3D
         }
         gaussian.SetShaderParameter("u_shadow_movers", movers.GetTexture());
         inkPost.SetShaderParameter("u_water", waterLevel);
-        inkPost.SetShaderParameter("u_mist", waterMat == null ? 0f : 1f);
+        inkPost.SetShaderParameter("u_mist", waterMat == null ? 0f : 1.42f);
     }
 
     // Top-down height of the banks, which the water shoals and foams against.
