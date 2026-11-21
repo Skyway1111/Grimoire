@@ -93,7 +93,7 @@ public sealed class World
     public readonly Surface[] Surf;
     /// SurfT, Spike: 0 = none or permanent (see Surf); Spike -1 is a permanent spike. Twin: the tile a Waystone copies this one onto.
     public readonly int[] SurfT, Steam, Miasma, Scald, Spike, Caltrop, Static, Prism, Humid, Twin;
-    public readonly bool[] Conduit, Wall, Barbed, Brimstone, TwinCloud;
+    public readonly bool[] Wall, Barbed, Brimstone, TwinCloud;
     public readonly List<Enemy> Enemies = [];
     public readonly List<Tower> Towers;
     public readonly List<Field> Fields = [];
@@ -130,10 +130,9 @@ public sealed class World
         Surf = new Surface[n];
         SurfT = new int[n]; Steam = new int[n]; Miasma = new int[n]; Scald = new int[n]; Spike = new int[n]; Caltrop = new int[n];
         Static = new int[n]; Prism = new int[n]; Humid = new int[n]; Twin = new int[n]; tileStamp = new int[n];
-        Conduit = new bool[n]; Wall = new bool[n]; Barbed = new bool[n]; Brimstone = new bool[n]; TwinCloud = new bool[n]; slowDecay = new bool[n];
+        Wall = new bool[n]; Barbed = new bool[n]; Brimstone = new bool[n]; TwinCloud = new bool[n]; slowDecay = new bool[n];
         Array.Fill(Twin, -1);
         markable = Enumerable.Range(0, n).Select(t => lv.Walkable(t) && !board.Walls.Contains(t)).ToArray();
-        foreach (int t in board.Conduits) Conduit[t] = true;
         foreach (int t in board.Walls) Wall[t] = true;
         for (int t = 0; t < n; t++) if (lv.Map[t] == Terrain.Spring) Surf[t] = Surface.Wet;
         (dist, next) = lv.Flow(board.Walls);
@@ -256,7 +255,7 @@ public sealed class World
 
     bool Markable(int t) => markable[t];
     bool Walk(int x, int y) => x >= 0 && y >= 0 && x < Level.W * Tile && y < Level.H * Tile && markable[Level.TileAt(x, y)];
-    bool ConductiveTile(int t) => Surf[t] == Surface.Wet || Steam[t] > 0 || Conduit[t] || Spike[t] != 0 || Static[t] > 0 || Humid[t] > 0;
+    bool ConductiveTile(int t) => Surf[t] == Surface.Wet || Steam[t] > 0 || Spike[t] != 0 || Static[t] > 0 || Humid[t] > 0;
     int TileAt(Enemy e) => Level.TileAt(e.X, e.Y);
     bool In(Tower t, int x, int y) => Sq(x - t.X) + Sq(y - t.Y) <= Sq(t.Range);
 
@@ -885,10 +884,10 @@ public sealed class World
                 Apply(t);
                 return true;
             case Spell.StaticCage:
-                // Re-string the wire to whatever stands nearest: a Conduit, an Iron Spike, another Cage.
+                // Re-string the wire to whatever stands nearest: an Iron Spike or another tower in range.
                 t.Anchors.Clear();
-                var anchors = Enumerable.Range(0, Surf.Length).Where(s => (Conduit[s] || Spike[s] != 0) && In(t, Level.Center(s).X, Level.Center(s).Y))
-                    .Concat(Towers.Where(o => o != t && o.Spell == Spell.StaticCage && In(t, o.X, o.Y)).Select(o => o.Tile));
+                var anchors = Enumerable.Range(0, Surf.Length).Where(s => Spike[s] != 0 && In(t, Level.Center(s).X, Level.Center(s).Y))
+                    .Concat(Towers.Where(o => o != t && In(t, o.X, o.Y)).Select(o => o.Tile));
                 t.Anchors.AddRange(anchors.OrderBy(s => Sq(Level.Center(s).X - t.X) + Sq(Level.Center(s).Y - t.Y)).ThenBy(s => s).Take(m ? 2 : 1));
                 if (m && t.Anchors.Count == 2)
                 {
@@ -1494,7 +1493,7 @@ public sealed class World
                 break;
             case Spell.DewBell:
                 foreach (var e in hitBodies) { Pop(e); if (!e.Dead) TideBody(e); }
-                if (m) foreach (int s in hitTiles) if (Level.Neighbors(s).Any(n => Conduit[n] || Spike[n] != 0)) Humid[s] = Math.Max(Humid[s], 2 * t.Cooldown);
+                if (m) foreach (int s in hitTiles) if (Level.Neighbors(s).Any(n => Surf[n] == Surface.Wet || Spike[n] != 0)) Humid[s] = Math.Max(Humid[s], 2 * t.Cooldown);
                 break;
             case Spell.MaelstromSiphon:
                 foreach (var e in hitBodies) { Damage(e, (t.Def.Damage + SiphonPerTile * Math.Min(t.Fuel, SiphonMax)) * pot / 100, School.Tide, null, true); if (!e.Dead) TideBody(e); }
@@ -1502,7 +1501,7 @@ public sealed class World
             case Spell.LightningBolt: Storm(dmg, m); break;
             case Spell.StaticCage: Storm(dmg, false); break;
             case Spell.Spark or Spell.BallLightning: Storm(dmg, false, false, false); break;
-            case Spell.TeslaCapacitor: Storm((t.Def.Damage + TeslaPerCharge * t.Fuel) * pot / 100, false, true); if (m) Dynamo(); break;
+            case Spell.TeslaCapacitor: Storm((t.Def.Damage + TeslaPerCharge * t.Fuel) * pot / 100, false, true); if (m) Dynamo(t); break;
             case Spell.RimeNova:
                 foreach (int s in hitTiles) FrostTile(s, m);
                 foreach (var e in hitBodies) FrostBody(e, dmg, m ? 2 : 1);
@@ -2069,18 +2068,19 @@ public sealed class World
         if (school is { } lent) foreach (var e in rays.Prepend(target)) if (!e.Dead) Lend(e, lent, pot);
     }
 
-    /// Arc Dynamo: Ironclad foes are yanked toward the nearest Copper Conduit.
-    void Dynamo()
+    /// Arc Dynamo: Ironclad foes are yanked toward the nearest Iron Spike, or the capacitor's adjacent road tile.
+    void Dynamo(Tower t)
     {
         foreach (var e in hitBodies)
         {
             if (e.Dead || e.Ironclad == 0) continue;
-            int c = Enumerable.Range(0, Surf.Length).Where(s => Conduit[s] && dist[s] != int.MaxValue).DefaultIfEmpty(-1).MinBy(s => s < 0 ? long.MaxValue : Sq(Level.Center(s).X - e.X) + Sq(Level.Center(s).Y - e.Y));
-            if (c >= 0) Drag(e, Remaining(c), Tile);
+            int target = Enumerable.Range(0, Surf.Length).Where(s => Spike[s] != 0 && dist[s] != int.MaxValue).DefaultIfEmpty(t.Spot)
+                .MinBy(s => s < 0 ? long.MaxValue : Sq(Level.Center(s).X - e.X) + Sq(Level.Center(s).Y - e.Y));
+            if (target >= 0 && dist[target] != int.MaxValue) Drag(e, Remaining(target), Tile);
         }
     }
 
-    /// Direct hits, then Conduct: flood through wet/steam/conduit/spike tiles and soaked, charged, or ironclad bodies.
+    /// Direct hits, then Conduct: flood through wet/steam/spike/static tiles and soaked, charged, or ironclad bodies.
     /// Everything struck ends up Charged, so the next bolt finds a conductor, and every Tesla Capacitor near it banks a charge.
     /// Lightning that runs along the ground (Spark, Ball Lightning) floods through the ground alone, never arcing body to body.
     void Storm(int dmg, bool superconductor, bool pierce = false, bool air = true)

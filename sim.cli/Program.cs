@@ -24,7 +24,7 @@ switch (args.FirstOrDefault())
             sim show  <level> [solution]      map with coordinates (and board)
             sim run   <level> <solution>      play every wave, print the lab report
             sim sweep <level> [n] [seed]      random boards -> histograms + dominant sockets
-            sim lab   <level> <wave> <board>  one wave on a board, budget ignored: "x,y=Socket;x,y=Socket;wall x,y;conduit x,y"
+            sim lab   <level> <wave> <board>  one wave on a board, budget ignored: "x,y=Socket;x,y=Socket;wall x,y"
             """);
         break;
 }
@@ -41,7 +41,6 @@ static void Show(Level lv, string? path)
             int t = y * lv.W + x;
             if (b.Pedestals.TryGetValue(t, out var s)) return s.Mastery ? char.ToUpper(s.School.ToString()[0]) : char.ToLower(s.School.ToString()[0]);
             if (b.Walls.Contains(t)) return 'W';
-            if (b.Conduits.Contains(t)) return '=';
             return " .o~SG"[(int)lv.Map[t]] is var c && c == ' ' ? '#' : c;
         });
         Console.WriteLine($"{y,2} {string.Concat(row)}");
@@ -64,7 +63,6 @@ static void Lab(Level lv, int wave, string spec)
     int Xy(string xy) { var p = xy.Split(','); return int.Parse(p[1]) * lv.W + int.Parse(p[0]); }
     foreach (var part in spec.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         if (part.StartsWith("wall ")) b.Walls.Add(Xy(part[5..]));
-        else if (part.StartsWith("conduit ")) b.Conduits.Add(Xy(part[8..]));
         else { var kv = part.Split('='); b.Pedestals[Xy(kv[0])] = Socket.Parse(kv[1]); }
     if (b.Error(lv, wave) is { } err && !err.StartsWith("costs")) { Console.WriteLine($"INVALID  {err}"); return; }
     var w = new World(lv, wave, b, lv.Lives);

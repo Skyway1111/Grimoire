@@ -442,14 +442,6 @@ public partial class WorldView : SplatScene
             if (board.Pedestals.TryGetValue(Hover, out var socket)) Range(Hover, socket, false);
             else if (Brush is { } spell) Range(Hover, new Socket(spell), false);
         }
-        foreach (int t in board.Conduits)
-        {
-            var p = Tile(t) + Up(0.10f);
-            ink.Dot(p, 0.05f, I(Ramp.Link, 0.62f));
-            ink.Dot(p + Up(0.035f), 0.022f, I(Ramp.Flame, 0.7f + 0.25f * Mathf.Sin(clock * 3 + t)));
-            foreach (int n in level.Neighbors(t))
-                if (board.Conduits.Contains(n) || board.Pedestals.ContainsKey(n)) ink.Stroke(p, p.Lerp(Tile(n) + Up(0.10f), 0.5f), 0.022f, I(Ramp.Link, 0.45f));
-        }
         foreach (int t in gates)
         {
             bool goal = level.Map[t] == Terrain.Goal;
@@ -2171,4 +2163,4 @@ public partial class WorldView : SplatScene
     }
 }
 
-public enum Tool { None, Wall, Conduit }
+public enum Tool { None, Wall }

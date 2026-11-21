@@ -247,7 +247,7 @@ public partial class Play : Control
 
     // ---------- school bar, and the fan of a school's spells ----------
 
-    Tile wallBtn = null!, conduitBtn = null!;
+    Tile wallBtn = null!;
     Frame fanPanel = null!;
     Control fanHeader = null!;
     readonly List<Tile> fanCards = [];
@@ -262,9 +262,8 @@ public partial class Play : Control
             bottom.AddChild(t);
             cards.Add(t);
         }
-        wallBtn = new Tile { Paint = t => ToolCard(t, Tool.Wall), Click = () => SetTool(Tool.Wall) };
-        conduitBtn = new Tile { Paint = t => ToolCard(t, Tool.Conduit), Click = () => SetTool(Tool.Conduit) };
-        bottom.AddChild(wallBtn); bottom.AddChild(conduitBtn);
+        wallBtn = new Tile { Paint = WallCard, Click = () => SetTool(Tool.Wall) };
+        bottom.AddChild(wallBtn);
         fanPanel = new Frame { Visible = false, MouseFilter = MouseFilterEnum.Stop };
         AddChild(fanPanel);
         // The title and pointer sit on a layer of their own, above the frame's fill.
@@ -277,10 +276,9 @@ public partial class Play : Control
 
     void LayoutCards()
     {
-        float toolW = 92, x0 = 64, x1 = bottom.Size.X - 64 - 2 * toolW - 28, w = (x1 - x0 - RingGap) / cards.Count;
+        float toolW = 104, x0 = 64, x1 = bottom.Size.X - 64 - toolW - 28, w = (x1 - x0 - RingGap) / cards.Count;
         for (int i = 0; i < cards.Count; i++) { cards[i].Position = new Vector2(x0 + i * w + (i >= 5 ? RingGap : 0), 10); cards[i].Size = new Vector2(w, BottomH - 18); }
         wallBtn.Position = new Vector2(x1 + 28, 10); wallBtn.Size = new Vector2(toolW, BottomH - 18);
-        conduitBtn.Position = new Vector2(x1 + 28 + toolW, 10); conduitBtn.Size = new Vector2(toolW, BottomH - 18);
         LayoutFan();
     }
 
@@ -411,26 +409,18 @@ public partial class Play : Control
         Price(t, t.Size.X / 2, 218, cost, poor, 16);
     }
 
-    void ToolCard(Tile t, Tool k)
+    void WallCard(Tile t)
     {
-        bool sel = tool == k;
-        int cost = k == Tool.Wall ? Content.WallCost : Content.ConduitCost;
+        bool sel = tool == Tool.Wall;
         t.Selected = sel;
         var r = new Rect2(Vector2.Zero, t.Size).Grow(-4);
         t.DrawRect(r, new Color("0f1729").Lerp(new Color("1a2640"), t.Hot));
         t.DrawRect(r, sel ? Ui.GoldBright : Ui.GoldDim, false, 1);
         var c = new Vector2(t.Size.X / 2, 40);
-        if (k == Tool.Wall)
-            for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++)
-                t.DrawRect(new Rect2(c.X - 18 + i * 12 + (j % 2) * 6 - 3, c.Y - 14 + j * 9, 11, 8), Pal.Ruin[4 - j % 2]);
-        else
-        {
-            var cu = new Color("d08040");
-            t.DrawLine(c - new Vector2(20, 0), c + new Vector2(20, 0), cu, 4); t.DrawLine(c - new Vector2(0, 14), c + new Vector2(0, 14), cu, 4);
-            t.DrawCircle(c, 6, cu.Lightened(0.2f));
-        }
-        t.DrawString(Ui.Display, new Vector2(0, 82), k == Tool.Wall ? "WALL" : "CONDUIT", HorizontalAlignment.Center, t.Size.X, 13, sel ? Ui.GoldBright : Ui.Text);
-        Price(t, t.Size.X / 2, 102, cost, Gold < cost, 15);
+        for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++)
+            t.DrawRect(new Rect2(c.X - 18 + i * 12 + (j % 2) * 6 - 3, c.Y - 14 + j * 9, 11, 8), Pal.Ruin[4 - j % 2]);
+        t.DrawString(Ui.Display, new Vector2(0, 82), "WALL", HorizontalAlignment.Center, t.Size.X, 13, sel ? Ui.GoldBright : Ui.Text);
+        Price(t, t.Size.X / 2, 102, Content.WallCost, Gold < Content.WallCost, 15);
     }
 
     void SetBrush(Spell? s)
@@ -495,7 +485,7 @@ public partial class Play : Control
         {
             if (!Prep) { if (board.Pedestals.ContainsKey(t)) Toast("Can't edit during a wave (press R to retry)"); return; }
             if (board.Pedestals.Remove(t)) { Sfx.Play("remove", -4); if (selected == t) selected = -1; }
-            else if (board.Walls.Remove(t) || board.Conduits.Remove(t)) Sfx.Play("remove", -6);
+            else if (board.Walls.Remove(t)) Sfx.Play("remove", -6);
             else { brush = null; tool = Tool.None; selected = -1; }
             inspectorKey = "";
             return;
@@ -520,16 +510,14 @@ public partial class Play : Control
             }
             inspectorKey = "";
         }
-        else if (level.Map[t] == Terrain.Floor && tool != Tool.None)
+        else if (level.Map[t] == Terrain.Floor && tool == Tool.Wall)
         {
             if (!Prep) { Toast("Can't edit during a wave (press R to retry)"); return; }
-            var (mine, other) = tool == Tool.Wall ? (board.Walls, board.Conduits) : (board.Conduits, board.Walls);
-            if (mine.Remove(t)) { Sfx.Play("remove", -6); return; }
-            bool had = other.Remove(t);
-            mine.Add(t);
+            if (board.Walls.Remove(t)) { Sfx.Play("remove", -6); return; }
+            board.Walls.Add(t);
             if (board.Error(level, wave) is { } err)
             {
-                mine.Remove(t); if (had) other.Add(t);
+                board.Walls.Remove(t);
                 Toast(err.Contains("path") ? "Cannot block the only path" : "Not enough gold");
                 Sfx.Play("error", -4);
             }
@@ -707,7 +695,7 @@ public partial class Play : Control
         int hoverCard = cards.FindIndex(c => c.GetGlobalRect().HasPoint(mouse));
         int hoverSpell = fanCards.FindIndex(c => c.GetGlobalRect().HasPoint(mouse));
         Spell? showSpell = hoverSpell >= 0 ? Content.SpellsOf(fan!.Value).ElementAt(hoverSpell) : hoverCard < 0 ? brush : null;
-        var showTool = wallBtn.GetGlobalRect().HasPoint(mouse) ? Tool.Wall : conduitBtn.GetGlobalRect().HasPoint(mouse) ? Tool.Conduit : tool;
+        var showTool = wallBtn.GetGlobalRect().HasPoint(mouse) ? Tool.Wall : tool;
         int hoverPad = view.Hover >= 0 && board.Pedestals.ContainsKey(view.Hover) && selected < 0 && brush == null ? view.Hover : -1;
         string key = selected >= 0 && board.Pedestals.TryGetValue(selected, out var ss) ? $"sock{selected}{ss}{Gold}"
             : showSpell is { } shown ? $"spell{(int)shown}/{Gold}"
@@ -967,7 +955,7 @@ public partial class Play : Control
 
     void InspectTool(Tool k)
     {
-        Add(Ui.TermCard(Content.Glossary[k == Tool.Wall ? "Stone Wall" : "Copper Conduit"], InsBodyW, 0));
+        Add(Ui.TermCard(Content.Glossary["Stone Wall"], InsBodyW, 0));
         RuleRow();
         Para("Click a road tile to place or remove.", 15, Ui.Muted);
     }

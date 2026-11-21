@@ -56,17 +56,16 @@ public sealed record Socket(Spell Carrier, Spell? Infusion = null, Support? A = 
 public sealed class Board
 {
     public readonly SortedDictionary<int, Socket> Pedestals = new();
-    public readonly SortedSet<int> Walls = new(), Conduits = new();
+    public readonly SortedSet<int> Walls = new();
 
-    public int Cost => Pedestals.Values.Sum(p => p.Cost) + Walls.Count * Content.WallCost + Conduits.Count * Content.ConduitCost;
-    public int Footprint => Pedestals.Count + Walls.Count + Conduits.Count;
+    public int Cost => Pedestals.Values.Sum(p => p.Cost) + Walls.Count * Content.WallCost;
+    public int Footprint => Pedestals.Count + Walls.Count;
 
     public Board Clone()
     {
         var b = new Board();
         foreach (var (t, s) in Pedestals) b.Pedestals[t] = s;
         b.Walls.UnionWith(Walls);
-        b.Conduits.UnionWith(Conduits);
         return b;
     }
 
@@ -79,10 +78,9 @@ public sealed class Board
             if (!lv.Schools.Contains(s.School) || s.Infusion is { } i && !lv.Schools.Contains(i.SchoolOf())) return $"{s} not available here";
             if (s.Error is { } e) return $"{s}: {e}";
         }
-        foreach (int t in Walls.Concat(Conduits))
-            if (lv.Map[t] != Terrain.Floor) return $"apparatus at {Xy(lv, t)} is not on open floor";
-        if (Walls.Count > 0 && !lv.Walls || Conduits.Count > 0 && !lv.Conduits) return "apparatus not available here";
-        if (Walls.Overlaps(Conduits)) return "wall and conduit on the same tile";
+        foreach (int t in Walls)
+            if (lv.Map[t] != Terrain.Floor) return $"wall at {Xy(lv, t)} is not on open floor";
+        if (Walls.Count > 0 && !lv.Walls) return "walls not available here";
         var (dist, _) = lv.Flow(Walls);
         if (lv.Spawns.Any(s => dist[s] == int.MaxValue)) return "walls block every path";
         if (Cost > lv.Budget(wave)) return $"costs {Cost}, budget {lv.Budget(wave)}";
@@ -92,19 +90,17 @@ public sealed class Board
     static string Xy(Level lv, int t) => $"{t % lv.W},{t / lv.W}";
     static int Tile(Level lv, string xy) { var p = xy.Split(','); return int.Parse(p[1]) * lv.W + int.Parse(p[0]); }
 
-    internal sealed record Json(int Wave = 1, Dictionary<string, string>? Pedestals = null, string[]? Walls = null, string[]? Conduits = null);
+    internal sealed record Json(int Wave = 1, Dictionary<string, string>? Pedestals = null, string[]? Walls = null);
 
     internal Json ToJson(Level lv, int wave) => new(wave + 1,
         Pedestals.ToDictionary(kv => Xy(lv, kv.Key), kv => kv.Value.ToString()),
-        Walls.Count > 0 ? Walls.Select(t => Xy(lv, t)).ToArray() : null,
-        Conduits.Count > 0 ? Conduits.Select(t => Xy(lv, t)).ToArray() : null);
+        Walls.Count > 0 ? Walls.Select(t => Xy(lv, t)).ToArray() : null);
 
     internal static Board FromJson(Level lv, Json j)
     {
         var b = new Board();
         foreach (var (xy, s) in j.Pedestals ?? []) b.Pedestals[Tile(lv, xy)] = Socket.Parse(s);
         b.Walls.UnionWith((j.Walls ?? []).Select(xy => Tile(lv, xy)));
-        b.Conduits.UnionWith((j.Conduits ?? []).Select(xy => Tile(lv, xy)));
         return b;
     }
 }

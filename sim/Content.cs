@@ -36,7 +36,7 @@ public static class Content
 {
     public const int Tps = 20, Tile = 1000;
 
-    public const int PedestalCost = 40, WallCost = 10, ConduitCost = 15, Lives = 20;
+    public const int PedestalCost = 40, WallCost = 10, Lives = 20;
     public const int HybridPotency = 75, HybridCooldownPct = 125;
     public const int WetTicks = 160, CondenseTicks = 60, IceTicks = 160, EmberTicks = 100, SteamTicks = 60, SoakTicks = 60;
     public const int BurnTicks = 60, BurnEvery = 10, BurnDamage = 3, BurnSpread = 700, BurnCap = 8;
@@ -71,7 +71,7 @@ public static class Content
             $"Coats hit tiles Wet for {Sec(WetTicks)} and leaves foes Soaked for {Sec(SoakTicks)}. Deals no direct damage",
             "Tide-callers never strike a foe; they drown the ground beneath them."),
         new("Storm", "Tempest", "Applies Charged & chains through water/iron",
-            $"Applies Charged and chains through Wet ground, Steam, Copper Conduits, and iron, arcing between Soaked, Charged, and Ironclad foes within {Tiles(ArcReach)} tile",
+            $"Applies Charged and chains through Wet ground, Steam, and iron, arcing between Soaked, Charged, and Ironclad foes within {Tiles(ArcReach)} tile",
             "Stolen by lightning-catchers who nailed copper into mountain peaks."),
         new("Frost", "Cryomancy", "Applies Chilled; freezes Soaked foes & Wet tiles",
             $"Applies Chilled (-{ChillSlowPct}% speed per stack; {ChillToFreeze} stacks turn Frozen for {Sec(FreezeTicks)}). Freezes Soaked foes immediately and turns Wet ground to Ice",
@@ -127,26 +127,26 @@ public static class Content
             "Eye of the Squall", "Drifts toward the thickest crowd and wets the road beneath", "Soaks Flying foes it hits"),
         new("Dew Bell", 2500, 8, 0, 25, false, true, false, "Soaking mist",
             "Pulses a fine mist that keeps nearby foes Soaked and strips Wards without wetting the ground (leaves Ember and Mire intact).",
-            "Resonant Mist", "Humid air bridges lightning 1 tile across dry ground beside Copper Conduits and Iron Spikes", "Strips Wards on hit"),
+            "Resonant Mist", "Humid air bridges lightning 1 tile across dry ground beside Wet tiles and Iron Spikes", "Strips Wards on hit"),
         new("Maelstrom Siphon", 4000, 40, 4, 40, true, false, false, "Water jet",
             $"Drains all Wet tiles in range, then fires an Armor-piercing jet: +{SiphonPerTile} damage per tile drained (up to {SiphonMax}). Waits until water is available.",
             "Abyssal Jet", "Also drains Steam clouds and triples the jet's reach", "Drains hit Wet tiles for bonus Armor-piercing damage"),
         // Storm
         new("Lightning Bolt", 4500, 18, 12, 35, true, false, false, "Chain bolt",
-            $"Strikes one foe and chains through connected Wet ground, Steam, Copper Conduits, and iron, arcing between Soaked, Charged, and Ironclad foes within {Tiles(ArcReach)} tile.",
+            $"Strikes one foe and chains through connected Wet ground, Steam, and iron, arcing between Soaked, Charged, and Ironclad foes within {Tiles(ArcReach)} tile.",
             "Superconductor", "Arcs reach twice as far and leap across 1 dry tile", "Arcs to 1 additional nearby foe"),
         new("Spark", 3500, 10, 5, 35, true, false, false, "Bouncing spark",
             "Fires fast ground sparks that bounce off walls and road edges, hitting again after every bounce. Chains through ground tiles only.",
             "Forking Pinball", "Each wall bounce splits the spark in two", "Spawns a bouncing spark from each hit foe"),
         new("Ball Lightning", 4000, 60, 6, 40, true, false, false, "Moving orb",
             $"Launches a slow orb through foes and walls alike, stripping Wards and pulsing ground lightning every {Sec(BallEvery)}.",
-            "Ion Wake", $"Electrifies crossed tiles for {Sec(StaticTicks)} so they conduct like Copper Conduits", "Strips Wards on hit"),
+            "Ion Wake", $"Electrifies crossed tiles for {Sec(StaticTicks)} so they conduct lightning", "Strips Wards on hit"),
         new("Static Cage", 4000, 10, 14, 35, false, false, true, "Shock tripwire",
-            "Strings a live wire to the nearest Copper Conduit, Iron Spike, or Static Cage in range, zapping every foe that crosses it.",
+            "Strings a live wire to the nearest Iron Spike or tower in range, zapping every foe that crosses it.",
             "Tri-Grid", "Connects to two anchors at once; the triangle between them pulls foes inward", "Electrifies hit tiles so they conduct lightning"),
         new("Tesla Capacitor", 4000, 20, 6, 40, false, true, true, "Charge burst",
             $"Never attacks alone. Banks a charge whenever another tower leaves a nearby foe Charged; at {TeslaMin}+ charges, blasts all conductive foes and tiles through Armor ({TeslaPerCharge} dmg/charge).",
-            "Arc Dynamo", "Discharge also pulls Ironclad foes toward the nearest Copper Conduit", "Deals double damage (ignoring Armor) to Charged foes"),
+            "Arc Dynamo", "Discharge also pulls Ironclad foes toward the capacitor or nearest Iron Spike", "Deals double damage (ignoring Armor) to Charged foes"),
         // Frost
         new("Rime Nova", 2000, 32, 3, 30, false, true, false, "Frost nova",
             "Pulses a ring of frost all around the tower, applying Chilled to foes and freezing Wet ground into Ice.",
@@ -285,7 +285,7 @@ public static class Content
 
     public static readonly ReactionDef[] Reactions =
     [
-        new("Conduct", School.Tide, School.Storm, "Wet + Storm", $"Lightning chains across connected Wet ground, Steam, Copper Conduits, and iron for full damage, and arcs between conductive foes within {Tiles(ArcReach)} tile. Leaves all targets Charged."),
+        new("Conduct", School.Tide, School.Storm, "Wet + Storm", $"Lightning chains across connected Wet ground, Steam, and iron for full damage, and arcs between conductive foes within {Tiles(ArcReach)} tile. Leaves all targets Charged."),
         new("Boil", School.Tide, School.Flame, "Wet + Flame", $"Fire meeting water boils into Steam over the tile and its neighbors for {Sec(SteamTicks)}. Consumes the fire and water."),
         new("Flash Freeze", School.Tide, School.Frost, "Wet + Frost", $"Frost freezes a Soaked foe immediately (skipping {ChillToFreeze} Chilled stacks) and turns Wet ground into Ice."),
         new("Melt", School.Frost, School.Flame, "Ice + Flame", "Fire melts Ice back into Wet ground."),
@@ -364,7 +364,6 @@ public static class Content
         ("Flying", "Enemy trait", "Passes over ground tiles (Wet, Ice, Mire, Ember, Caltrops). Still hit by towers and air clouds (Steam, Miasma)."),
         ("Heavy", "Enemy trait", "Resists pulls and knockbacks, moving only a fraction as far."),
         ("Stone Wall", $"Structure · {WallCost} gold", "Blocks a road tile so enemies must route around it. At least one path to the gate must stay open."),
-        ("Copper Conduit", $"Structure · {ConduitCost} gold", "A road tile that always conducts lightning across dry ground and anchors Static Cage."),
         ("Effigy", "Quarry Effigy", "A stone dummy linked to an enemy. Spells hitting the Effigy strike that enemy instead."),
     ];
 

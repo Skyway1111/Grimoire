@@ -26,7 +26,7 @@ Drag with the right or middle mouse button to orbit the battlefield. Hold **Shif
 dotnet run --project sim.cli -c Release -- show 1-4                      # map + coordinates
 dotnet run --project sim.cli -c Release -- run 1-4 solutions/1-4.json    # lab report per wave
 dotnet run --project sim.cli -c Release -- sweep 1-4 20000               # random boards -> histograms, socket and spell lift
-dotnet run --project sim.cli -c Release -- lab 1-4 3 "3,5=DragonsBreath;8,5=BackdraftCrucible;conduit 8,4"   # one wave, any board
+dotnet run --project sim.cli -c Release -- lab 1-4 3 "3,5=DragonsBreath;8,5=BackdraftCrucible;wall 8,4"      # one wave, any board
 godot --path game                                                        # play (or open game/project.godot, F5)
 godot --path game -- --replay 1-3 solutions/1-3.json                     # watch a solution
 godot --path game -- --showcase 1-4 solutions/1-4.json 9 20 8,5          # view the Causeway mid-battle

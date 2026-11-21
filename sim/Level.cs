@@ -19,7 +19,7 @@ public sealed class Level
     public required string[] Rows;
     public required int[] Spawns;
     public required School[] Schools;
-    public required bool Walls, Conduits;
+    public required bool Walls;
     public required Wave[] Waves;
 
     public int Budget(int wave) => Gold + Waves.Take(wave + 1).Sum(w => w.Income);
@@ -92,7 +92,6 @@ public sealed class Level
             Spawns = Enumerable.Range(0, map.Length).Where(t => map[t] == Terrain.Spawn).ToArray(),
             Schools = j.Spells?.Select(s => Enum.Parse<School>(s, true)).ToArray() ?? Content.AllSchools,
             Walls = j.Apparatus?.Contains("wall") ?? true,
-            Conduits = j.Apparatus?.Contains("conduit") ?? true,
             Waves = j.Waves.Select(wv => new Wave(wv.Income, wv.Groups.Select(g =>
                 new Group(Content.Enemies[g.Enemy], g.Count, T(g.Every), T(g.Delay), g.Spawn)).ToArray())).ToArray(),
         };
