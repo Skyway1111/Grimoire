@@ -1083,7 +1083,7 @@ public partial class Play : Control
                     var spell = (Spell)((int)school * 5 + row);
                     var result = carrier ? s with { Carrier = spell, Aim = spell == Spell.EclipseMonolith ? s.Aim : 0 } : s with { Infusion = spell };
                     if (result.Error != null) result = result with { A = result.A == Support.Split ? null : result.A, B = result.B == Support.Split ? null : result.B };
-                    bool poor = result.Cost - s.Cost > Gold, current = (carrier ? s.Carrier : s.Infusion) == spell;
+                    bool poor = result.Cost - s.Cost > Gold || result.Error != null, current = (carrier ? s.Carrier : s.Infusion) == spell;
                     string kind = carrier ? "" : spell == s.Carrier ? $"Mastery · {s.Def.Mastery}: {s.Def.MasteryText}."
                         : spell.SchoolOf() == s.School ? $"Resonance: {spell.Def().Rider}."
                         : SelfLaw(s.School, spell.SchoolOf()) is { } law ? $"Hybrid · sets off {(Ui.Known(Content.Glossary[law.Name]) ? law.Name : "a law not yet witnessed")} by itself."
@@ -1100,7 +1100,7 @@ public partial class Play : Control
                         else if (!carrier && spell.SchoolOf() == s.School) Ui.Star(c, new Vector2(12, 12), 4, Ui.Gold);
                         Price(c, c.Size.X / 2, 88, result.Cost - s.Cost, poor, 13);
                     };
-                    opt.Hovered = () => note.Text = Ui.Link($"[b]{spell.Def().Name.ToUpperInvariant()}[/b]  {spell.Def().Verb}. " + (carrier ? spell.Def().Text : kind));
+                    opt.Hovered = () => note.Text = Ui.Link($"[b]{spell.Def().Name.ToUpperInvariant()}[/b]  {spell.Def().Verb}. " + (result.Error is { } why ? $"[color=#{Ui.Hex(Ui.Red)}]{why}.[/color]" : carrier ? spell.Def().Text : kind));
                     opt.Click = () => { if (Apply(t, result, "socket")) CloseModal(); };
                     grid.AddChild(opt);
                 }
@@ -1294,7 +1294,7 @@ public partial class Play : Control
             string hint = tool != Tool.None ? "Click a path tile to place it · click again to take it back"
                 : brush is { } b ? (view.Hover >= 0 && board.Pedestals.ContainsKey(view.Hover) ? $"Click to infuse this tower with {b.Def().Name}" : $"Click a glowing pad to raise {b.Def().Name} · click a tower to infuse it")
                 : selected >= 0 ? "Fill its sockets in the panel · right-click sells for a full refund"
-                : board.Pedestals.Count == 0 ? "Choose a school below, then click a glowing pad"
+                : board.Pedestals.Count == 0 ? "Choose a school below for its five spells, then click a glowing pad"
                 : $"Space begins wave {wave + 1} · every change refunds in full";
             float hw = Ui.Body.GetStringSize(hint, HorizontalAlignment.Left, -1, 16).X + 56;
             var pill = new Rect2(o.Size.X / 2 - hw / 2, o.Size.Y - 46, hw, 32);

@@ -40,13 +40,16 @@ public sealed record Socket(Spell Carrier, Spell? Infusion = null, Support? A = 
     }
 
     /// Null if this socket is well-formed, else why not.
-    public string? Error => A != null && A == B ? "a support can only be socketed once" : Has(Support.Split) && !Def.Aimed ? $"Split needs an aimed spell, not {Def.Name}" : null;
+    public string? Error => A != null && A == B ? "a support can only be socketed once"
+        : Has(Support.Split) && !Def.Aimed ? $"Split needs an aimed spell, not {Def.Name}"
+        : Infusion != null && !Mastery && Carrier is Spell.TwinWaystone or Spell.SympatheticChime or Spell.MetronomeSpire or Spell.SundialPrism ? $"{Def.Name} never casts, so no infusion can ride it"
+        : null;
 
     /// Every spell pairing buildable from these schools: pure, Mastery, Resonance and ordered hybrids (no supports).
     public static IEnumerable<Socket> All(School[] schools)
     {
         var spells = Content.AllSpells.Where(x => schools.Contains(x.SchoolOf())).ToArray();
-        return spells.SelectMany(a => spells.Select(b => new Socket(a, b)).Prepend(new Socket(a)));
+        return spells.SelectMany(a => spells.Select(b => new Socket(a, b)).Prepend(new Socket(a))).Where(s => s.Error == null);
     }
 }
 

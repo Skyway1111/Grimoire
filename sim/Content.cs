@@ -304,7 +304,7 @@ public static class Content
         new("wisp",       "Wisp",         65, 60, 0, 1,  1, true,  false, false, "Flying, until Force drags it down."),
         new("warden",     "Warden",      140, 40, 1, 1,  2, false, true,  false, "Carries a Ward and a little Armor."),
         new("tideborn",   "Tideborn",    180, 36, 0, 1,  2, false, false, true,  "Always Soaked, and leaves Wet ground wherever it walks."),
-        new("king",       "Hollow King", 3200, 18, 6, 4, 10, false, true,  false, "Armor and a Ward, and too Heavy for any well to hold."),
+        new("king",       "Hollow King", 3200, 18, 6, 4, 10, false, true,  false, "Armor and a Ward, and so Heavy that pulls and pushes move it a quarter as far."),
     }.ToDictionary(e => e.Key);
     /// The Quarry Effigy's doll: an Enemy so spells can strike it, standing still, never counted.
     public static readonly EnemyDef Doll = new("effigy", "Effigy", 1_000_000, 0, 0, 99, 0, false, false, false, "A stone doll bound to a foe.");

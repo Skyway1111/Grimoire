@@ -38,6 +38,8 @@ public sealed class Tower
     public int Spot = -1;
     /// Icicles grown, the blade cocked, spores fed, charge banked, light gathered; the sweeper's bearing in tenths of a degree.
     public int Charge, Angle, Creep, Haste;
+    /// What its last cast fed on (water drunk, charge spent, light gathered), so a replay of that cast strikes the same.
+    public int Fuel;
     /// Static Cage anchors (tiles); Sympathetic Chime: trigger, then receivers.
     public readonly List<int> Anchors = [];
     public readonly List<Tower> Links = [];
@@ -55,6 +57,7 @@ public sealed class Field
     public required Tower Tower;
     public required int Id;
     public int X, Y, Tile, Radius, Life, Max;
+    public bool Derived;
     public Spell Spell => Tower.Spell;
 }
 
@@ -101,14 +104,16 @@ public sealed class World
     readonly int[] dist, next, tileStamp;
     readonly bool[] markable, slowDecay;
     readonly (int Tick, EnemyDef Def, int Tile)[] spawns;
-    readonly List<(int Tick, Tower Tower, int Tile)> lobs = [];
+    readonly List<(int Tick, Tower Tower, int Tile, bool Derived)> lobs = [];
     readonly List<(int Tick, Enemy E, int Hit, Reaction R)> echoes = [];
     readonly List<(Enemy E, int Overkill, bool Sunders, bool Derived)> deaths = [];
     readonly List<(int X, int Y)> rx = [], rxPrev = [];
     readonly List<int> hitTiles = [];
     readonly List<Enemy> hitBodies = [], tombs = [];
-    int spawned, nextId, stamp, seq, linger = 100, area, fx, fy, fuel, carry;
+    readonly List<Tower> mirrors = [];
+    int spawned, nextId, stamp, seq, linger = 100, area, fx, fy, carry, applying;
     bool derived;
+    readonly HashSet<(int, Tower, int)> derivedSigils = [];
     Tower? current;
 
     public int Spawned => spawned;
@@ -190,9 +195,9 @@ public sealed class World
         foreach (var e in Enemies) UpdateEnemy(e);
         UpdateFields();
         UpdateShots();
-        foreach (var l in lobs) if (l.Tick == Tick) Land(l.Tower, l.Tile);
+        foreach (var l in lobs) if (l.Tick == Tick) { derived = l.Derived; Land(l.Tower, l.Tile); derived = false; }
         lobs.RemoveAll(l => l.Tick <= Tick);
-        foreach (var s in Sigils) if (s.Tick == Tick) Pulse(s.Tower, s.Tile);
+        foreach (var s in Sigils) if (s.Tick == Tick) { derived = derivedSigils.Remove(s); Pulse(s.Tower, s.Tile); derived = false; }
         Sigils.RemoveAll(s => s.Tick <= Tick);
         foreach (var t in Towers) UpdateTower(t);
         Cavity();
@@ -236,7 +241,7 @@ public sealed class World
     void Set(int t, Surface s, int ticks)
     {
         Surf[t] = s; SurfT[t] = ticks;
-        if (s != Surface.Dry && Twin[t] >= 0 && current != null && !derived && markable[Twin[t]] && Level.Map[Twin[t]] != Terrain.Spring)
+        if (s != Surface.Dry && Twin[t] >= 0 && applying > 0 && !derived && markable[Twin[t]] && Level.Map[Twin[t]] != Terrain.Spring)
         {
             derived = true;
             Set(Twin[t], s, ticks);
@@ -262,7 +267,7 @@ public sealed class World
     void Cloud(int[] cloud, int t, int ticks)
     {
         cloud[t] = Math.Max(cloud[t], ticks);
-        if (TwinCloud[t] && Twin[t] >= 0 && current != null && !derived) cloud[Twin[t]] = Math.Max(cloud[Twin[t]], ticks);
+        if (TwinCloud[t] && Twin[t] >= 0 && applying > 0 && !derived) cloud[Twin[t]] = Math.Max(cloud[Twin[t]], ticks);
     }
 
     void React(Reaction r, int x, int y)
@@ -282,10 +287,11 @@ public sealed class World
     void UpdateEnemy(Enemy e)
     {
         e.PX = e.X; e.PY = e.Y;
+        if (e.Dead) return;
         if (e.Doll) { if (e.Proxy!.Dead || --e.Life <= 0) e.Dead = true; return; }
         if (e.Entomber != null && e.Frozen == 0) Break(e);
         int t = TileAt(e);
-        bool entered = t != e.Tile, ground = !e.Flying, live = e.Dilated == 0 || (Tick & 1) == 0;
+        bool entered = t != e.Tile, ground = !e.Flying, dilated = e.Dilated > 0, live = !dilated || (Tick & 1) == 0;
         e.Tile = t;
         if (e.Def.Tidebearer && e.Frozen == 0)
         {
@@ -360,7 +366,7 @@ public sealed class World
         if (Steam[t] > 0) speed = speed * (100 - SteamSlowPct) / 100;
         if (ground && Surf[t] == Surface.Mire) speed = speed * (100 - MireSlowPct) / 100;
         if (ground && Caltrop[t] > 0 && Barbed[t]) speed = speed * (100 - CaltropSlowPct) / 100;
-        if (!live) speed = speed * (100 - DilateSlowPct) / 100;
+        if (dilated) speed = speed * (100 - DilateSlowPct) / 100;
         // Nothing on foot walks through a tomb: it waits behind it.
         if (ground && tombs.Count > 0)
             foreach (var tomb in tombs)
@@ -460,7 +466,7 @@ public sealed class World
     {
         if (e.Doll) return;
         int d = e.Ironclad > 0 ? distance : distance / Mass(e);
-        if (e.Ironclad > 0 && e.MagStamp != Tick) { e.MagStamp = Tick; React(Reaction.Magnetize, e); }
+        if (e.Ironclad > 0 && e.MagStamp != -1 - Tick) { e.MagStamp = -1 - Tick; React(Reaction.Magnetize, e); }
         // Ice and stasis hold a foe where it stands: it only slams if a wall is already at its back.
         int left = e.Frozen > 0 || e.Stasis > 0 ? 0 : Back(e, d);
         if (left > 0 || Level.Neighbors(TileAt(e)).Any(n => Wall[n])) Slam(e, pot);
@@ -510,7 +516,7 @@ public sealed class World
         if (r is { } rr)
         {
             Stats.Reaction[(int)rr] += dealt; Stats.ReactionBlocked[(int)rr] += blocked;
-            if (rr != Reaction.Echo && e.Echo > 0 && !derived) { e.Echo--; echoes.Add((Tick + EchoTicks, e, hit, rr)); }
+            if (rr != Reaction.Echo && e.Echo > 0 && !derived && applying > 0) { e.Echo--; echoes.Add((Tick + EchoTicks, e, hit, rr)); }
         }
         else { Stats.School[(int)s] += dealt; Stats.SchoolBlocked[(int)s] += blocked; }
         if (e.Hp > 0) return;
@@ -522,16 +528,17 @@ public sealed class World
     }
 
     /// Deaths feed Spore Pods, carry overkill down Martyr's Knots and pass on septic rot. A death caused by a Derived blow
-    /// triggers nothing Derived of its own.
+    /// triggers nothing.
     void DeathTriggers()
     {
         for (int i = 0; i < deaths.Count; i++)
         {
             var (e, overkill, sunders, fromDerived) = deaths[i];
-            if (e.Doll) continue;
-            foreach (var pod in Towers)
-                if (pod.Spell == Spell.SporePod && (In(pod, e.X, e.Y) || e.Spored) && ++pod.Charge >= PodBloom) Burst(pod);
-            if (fromDerived) continue;
+            if (e.Doll || fromDerived) continue;
+            var pods = Towers.Where(p => p.Spell == Spell.SporePod).ToList();
+            var fed = pods.Where(p => In(p, e.X, e.Y)).ToList();
+            if (e.Spored && fed.Count == 0 && pods.MinBy(p => (Sq(p.X - e.X) + Sq(p.Y - e.Y), p.Tile)) is { } nearest) fed.Add(nearest);
+            foreach (var pod in fed) if (++pod.Charge >= PodBloom) Burst(pod);
             if (e.Martyr is { Dead: false } boss && overkill > 0)
             {
                 Fx.Add(new(FxKind.Tether, e.X, e.Y, boss.X, boss.Y, (int)School.Link));
@@ -609,6 +616,7 @@ public sealed class World
     {
         foreach (var w in Fields)
         {
+            derived = w.Derived;
             if (w.Spell == Spell.MonsoonSpire)
             {
                 if (w.Tower.Mastery)
@@ -649,6 +657,7 @@ public sealed class World
             Fx.Add(new(FxKind.Collapse, w.X, w.Y, w.X, w.Y, w.Radius));
             Apply(w.Tower);
         }
+        derived = false;
         Fields.RemoveAll(w => w.Life <= 0);
     }
 
@@ -726,7 +735,8 @@ public sealed class World
         t.Casts++;
         // Light for the Monoliths near it, and a law set off wakes whatever is chimed to this tower.
         foreach (var m in Towers) if (m.Spell == Spell.EclipseMonolith && m != t && Sq(m.X - t.X) + Sq(m.Y - t.Y) <= Sq(3 * Tile)) m.Charge = Math.Min(400, m.Charge + LightPerCast);
-        if (Stats.Reactions == laws) return;
+        // Only a Direct cast rings a Chime: a Sundial's cast is always a replay.
+        if (Stats.Reactions == laws || t.Spell == Spell.SundialPrism) return;
         var receivers = Towers.Where(c => c.Spell == Spell.SympatheticChime && c.Links.Count > 1 && c.Links[0] == t).SelectMany(c => c.Links.Skip(1)).ToList();
         if (t.Socket.Resonance && t.Socket.Infusion == Spell.SympatheticChime)
             receivers.AddRange(Towers.Where(o => o != t).OrderBy(o => Sq(o.X - t.X) + Sq(o.Y - t.Y)).ThenBy(o => o.Tile).Take(1));
@@ -796,6 +806,7 @@ public sealed class World
             or Spell.MartyrsKnot or Spell.QuarryEffigy or Spell.VitriolVat or Spell.PutrefactionNeedle);
         var near = Enemies.Where(e => !e.Dead && (dolls || !e.Doll) && In(t, e.X, e.Y));
         if (sp == Spell.StasisDial) near = near.Where(e => e.Stasis == 0);
+        if (sp == Spell.CryoTomb) near = near.Where(e => e.Entomber == null);
         IOrderedEnumerable<Enemy> order = sp switch
         {
             Spell.VitriolVat => near.OrderByDescending(e => e.Armor).ThenBy(Remaining),
@@ -861,7 +872,7 @@ public sealed class World
                 foreach (var e in Enemies) if (!e.Dead && (e.Conductive || ConductiveTile(TileAt(e))) && In(t, e.X, e.Y)) hitBodies.Add(e);
                 for (int s = 0; s < Surf.Length; s++) if (Markable(s) && ConductiveTile(s) && In(t, Level.Center(s).X, Level.Center(s).Y)) hitTiles.Add(s);
                 if (hitBodies.Count == 0) return false;
-                fuel = t.Charge;
+                t.Fuel = t.Charge;
                 t.Charge = 0;
                 CastFx(t, t.X, t.Y);
                 Apply(t);
@@ -877,7 +888,7 @@ public sealed class World
                     var (ax, ay) = Level.Center(t.Anchors[0]); var (bx, by) = Level.Center(t.Anchors[1]);
                     int cx = (t.X + ax + bx) / 3, cy = (t.Y + ay + by) / 3, c = Level.TileAt(cx, cy);
                     if (Markable(c) && dist[c] != int.MaxValue)
-                        foreach (var e in Enemies) if (!e.Dead && Inside(e, (t.X, t.Y), (ax, ay), (bx, by))) Drag(e, Remaining(c), 300);
+                        foreach (var e in Enemies) if (!e.Dead && Inside(e, (t.X, t.Y), (ax, ay), (bx, by))) Drag(e, Remaining(c), 300 / Mass(e));
                 }
                 return true;
             case Spell.CoronaSweeper:
@@ -886,6 +897,7 @@ public sealed class World
                 {
                     int a = (t.Angle + arm * 1800) % 3600;
                     Line(t, Cos[a], Sin[a], t.Range, LanceWidth, false, out _, out _);
+                    if (mirrors.Count > 0) Relay(t, hitBodies.Select(e => e.Lum).DefaultIfEmpty(0).Max(), [.. mirrors]);
                 }
                 Flashes(t, 1000);
                 if (hitBodies.Count == 0) return true;
@@ -895,9 +907,10 @@ public sealed class World
                 var (dx, dy) = Bearing[t.Socket.Aim];
                 Begin(t.X, t.Y);
                 Line(t, dx, dy, (Level.W + Level.H) * Tile, LanceWidth, false, out int ex, out int ey);
+                if (mirrors.Count > 0) Relay(t, LumMax / 2, [.. mirrors]);
                 if (hitBodies.Count == 0) return false;
                 if (m) Flashes(t, RefractReach / 2);
-                fuel = t.Charge / 4;
+                t.Fuel = t.Charge / 4;
                 t.Charge = 0;
                 CastFx(t, ex, ey);
                 Apply(t);
@@ -912,8 +925,8 @@ public sealed class World
             case Spell.BackdraftCrucible:
                 Begin(t.X, t.Y);
                 Gather(t.X, t.Y, t.Range, 0, 0);
-                fuel = hitBodies.Sum(e => e.Burning > 0 ? e.BurnDmg + (e.RedHot ? 3 : 0) : 0) + 2 * hitTiles.Count(s => Surf[s] == Surface.Ember);
-                if (fuel == 0 || hitBodies.Count == 0) return false;
+                int heat = hitBodies.Sum(e => e.Burning > 0 ? e.BurnDmg + (e.RedHot ? 3 : 0) : 0) + 2 * hitTiles.Count(s => Surf[s] == Surface.Ember);
+                if (heat == 0 || hitBodies.Count == 0) return false;
                 if (m && t.Spot >= 0) foreach (var e in hitBodies) if (e.Burning > 0) Drag(e, Remaining(t.Spot), Tile);
                 CastFx(t, t.X, t.Y);
                 Apply(t);
@@ -944,18 +957,19 @@ public sealed class World
         switch (sp)
         {
             case Spell.TideBasin:
-                lobs.Add((Tick + LobTicks, t, tile));
+                lobs.Add((Tick + LobTicks, t, tile, derived));
                 Fx.Add(new(FxKind.Lob, t.X, t.Y, target.X, target.Y, (int)sp));
                 return true;
             case Spell.HourglassSigil:
                 Sigils.Add((Tick + SigilTicks, t, tile));
+                if (derived) derivedSigils.Add((Tick + SigilTicks, t, tile));
                 Fx.Add(new(FxKind.Sigil, t.X, t.Y, Level.Center(tile).X, Level.Center(tile).Y, (int)sp));
                 return true;
             case Spell.SingularityWell or Spell.MonsoonSpire:
                 var (wx, wy) = sp == Spell.SingularityWell ? Level.Center(tile) : (target.X, target.Y);
                 int life = sp == Spell.SingularityWell ? Math.Max(4, t.Cooldown * WellLifePct / 100) : Dur2(t, SquallTicks);
                 int radius = (sp == Spell.SingularityWell ? WellRadius + (m ? Tile : 0) : SquallRadius) + t.Area;
-                Fields.Add(new Field { Tower = t, Id = ++seq, X = wx, Y = wy, Tile = tile, Radius = radius, Life = life, Max = life });
+                Fields.Add(new Field { Tower = t, Id = ++seq, X = wx, Y = wy, Tile = tile, Radius = radius, Life = life, Max = life, Derived = derived });
                 Fx.Add(new(sp == Spell.SingularityWell ? FxKind.Well : FxKind.Cast, t.X, t.Y, wx, wy, (int)sp));
                 return true;
             case Spell.Spark or Spell.BallLightning:
@@ -969,14 +983,15 @@ public sealed class World
             case Spell.KilnLance or Spell.MaelstromSiphon:
                 if (sp == Spell.MaelstromSiphon)
                 {
-                    fuel = 0;
+                    int drunk = 0;
                     for (int s = 0; s < Surf.Length; s++)
                     {
                         if (!In(t, Level.Center(s).X, Level.Center(s).Y)) continue;
-                        if (Surf[s] == Surface.Wet) { fuel++; if (Level.Map[s] != Terrain.Spring) Set(s, Surface.Dry, 0); }
-                        if (m && Steam[s] > 0) { fuel++; Steam[s] = 0; }
+                        if (Surf[s] == Surface.Wet) { drunk++; if (Level.Map[s] != Terrain.Spring) Set(s, Surface.Dry, 0); }
+                        if (m && Steam[s] > 0) { drunk++; Steam[s] = 0; }
                     }
-                    if (fuel == 0) return false;
+                    if (drunk == 0) return false;
+                    t.Fuel = drunk;
                 }
                 Line(t, target.X - t.X, target.Y - t.Y, sp == Spell.MaelstromSiphon && m ? 3 * t.Range : t.Range, LineWidth, sp == Spell.KilnLance && !m, out int lx, out int ly);
                 CastFx(t, lx, ly);
@@ -1096,9 +1111,9 @@ public sealed class World
                 if (dot > 0 && dot * dot <= Sq(t.Range) * a2 && cross * cross <= Sq(LanceWidth) * a2) hitBodies.Add(o);
             }
         }
-        else if (t.Spell != Spell.ChromaticPrism && (Surf[tile] == Surface.Ice || Prism[tile] > 0 || Spike[tile] != 0 || target.Ironclad > 0))
+        if (t.Spell != Spell.ChromaticPrism && (Surf[tile] == Surface.Ice || Prism[tile] > 0 || Spike[tile] != 0 || target.Ironclad > 0))
         {
-            var o = Enemies.Where(o => !o.Dead && o != target && Near(target, o, RefractReach + t.Area)).MinBy(o => (Sq(o.X - target.X) + Sq(o.Y - target.Y), o.Id));
+            var o = Enemies.Where(o => !o.Dead && o != target && !hitBodies.Contains(o) && Near(target, o, RefractReach + t.Area)).MinBy(o => (Sq(o.X - target.X) + Sq(o.Y - target.Y), o.Id));
             if (o != null) { hitBodies.Add(o); React(Reaction.Refract, target); Fx.Add(new(FxKind.Beam, target.X, target.Y, o.X, o.Y, o.Lum)); }
         }
         if (Steam[tile] > 0)
@@ -1109,19 +1124,22 @@ public sealed class World
                 { hitBodies.Add(o); Fx.Add(new(FxKind.Beam, target.X, target.Y, o.X, o.Y, o.Lum)); }
             if (hitBodies.Count > before) React(Reaction.Scatter, target);
         }
-        // Heliostats pass the beam on, each once, around corners, keeping its ramp.
-        if (t.Spell == Spell.HeliostatMirror) return;
-        var frontier = Towers.Where(h => h.Spell == Spell.HeliostatMirror && h != t && In(t, h.X, h.Y)).ToList();
+        if (t.Spell != Spell.HeliostatMirror) Relay(t, target.Lum, Towers.Where(h => h.Spell == Spell.HeliostatMirror && h != t && In(t, h.X, h.Y)).ToList());
+    }
+
+    /// Heliostats pass a beam on, each once, around corners, keeping its ramp (lum).
+    void Relay(Tower t, int lum, List<Tower> frontier)
+    {
         for (int i = 0; i < frontier.Count; i++)
         {
             var h = frontier[i];
-            Fx.Add(new(FxKind.Beam, t.X, t.Y, h.X, h.Y, target.Lum));
+            Fx.Add(new(FxKind.Beam, t.X, t.Y, h.X, h.Y, lum));
             foreach (var o in Enemies.Where(o => !o.Dead && !hitBodies.Contains(o) && In(h, o.X, o.Y)).OrderBy(o => Sq(o.X - h.X) + Sq(o.Y - h.Y)).ThenBy(o => o.Id).Take(h.Mastery ? 3 : RelaySplit).ToList())
             {
                 hitBodies.Add(o);
-                Fx.Add(new(FxKind.Beam, h.X, h.Y, o.X, o.Y, target.Lum));
+                Fx.Add(new(FxKind.Beam, h.X, h.Y, o.X, o.Y, lum));
             }
-            carry = Math.Max(carry, target.Lum);
+            carry = Math.Max(carry, lum);
             foreach (var g in Towers) if (g.Spell == Spell.HeliostatMirror && g != t && !frontier.Contains(g) && In(h, g.X, g.Y)) frontier.Add(g);
         }
     }
@@ -1170,6 +1188,13 @@ public sealed class World
             if (!hitTiles.Contains(s)) hitTiles.Add(s);
         }
         ex = (int)(t.X + dx * reach / d); ey = (int)(t.Y + dy * reach / d);
+        mirrors.Clear();
+        foreach (var h in Towers)
+        {
+            if (h == t || h.Spell != Spell.HeliostatMirror) continue;
+            long hx = h.X - t.X, hy = h.Y - t.Y, dot = hx * dx + hy * dy, cross = hx * dy - hy * dx;
+            if (dot > 0 && dot <= reach * d && cross * cross <= Sq(LanceWidth) * d * d) mirrors.Add(h);
+        }
         foreach (var o in Enemies)
         {
             if (o.Dead || hitBodies.Contains(o)) continue;
@@ -1363,9 +1388,11 @@ public sealed class World
                 if (dial.Spell == Spell.SundialPrism && dial != t && dial.Spot >= 0 && (hitTiles.Contains(dial.Spot) || hitBodies.Any(e => TileAt(e) == dial.Spot)))
                     dial.Recorded = t;
         int pot = t.Potency;
+        applying++;
         Payload(t, pot);
         if (s.Resonance) Rider(t, s.Infusion!.Value, pot);
         else if (s.Hybrid) Essence(s.Infusion!.Value.SchoolOf(), s.InfusionDamage, pot);
+        applying--;
         current = prev ?? t;
     }
 
@@ -1463,12 +1490,12 @@ public sealed class World
                 if (m) foreach (int s in hitTiles) if (Level.Neighbors(s).Any(n => Conduit[n] || Spike[n] != 0)) Humid[s] = Math.Max(Humid[s], 2 * t.Cooldown);
                 break;
             case Spell.MaelstromSiphon:
-                foreach (var e in hitBodies) { Damage(e, (t.Def.Damage + SiphonPerTile * Math.Min(fuel, SiphonMax)) * pot / 100, School.Tide, null, true); if (!e.Dead) TideBody(e); }
+                foreach (var e in hitBodies) { Damage(e, (t.Def.Damage + SiphonPerTile * Math.Min(t.Fuel, SiphonMax)) * pot / 100, School.Tide, null, true); if (!e.Dead) TideBody(e); }
                 break;
             case Spell.LightningBolt: Storm(dmg, m); break;
             case Spell.StaticCage: Storm(dmg, false); break;
             case Spell.Spark or Spell.BallLightning: Storm(dmg, false, false, false); break;
-            case Spell.TeslaCapacitor: Storm((t.Def.Damage + TeslaPerCharge * fuel) * pot / 100, false, true); if (m) Dynamo(); break;
+            case Spell.TeslaCapacitor: Storm((t.Def.Damage + TeslaPerCharge * t.Fuel) * pot / 100, false, true); if (m) Dynamo(); break;
             case Spell.RimeNova:
                 foreach (int s in hitTiles) FrostTile(s, m);
                 foreach (var e in hitBodies) FrostBody(e, dmg, m ? 2 : 1);
@@ -1487,8 +1514,7 @@ public sealed class World
                 {
                     FrostBody(e, dmg, 1);
                     if (e.Dead) continue;
-                    e.Frozen = Math.Max(e.Frozen, Dur(TombTicks));
-                    e.Cracks = 0;
+                    Freeze(e, Dur(TombTicks));
                     e.Entomber = t;
                 }
                 break;
@@ -1498,15 +1524,15 @@ public sealed class World
                     Damage(e, dmg, School.Frost);
                     if (e.Dead || e.Frozen > 0) continue;
                     if (e.Burning > 0) { e.Burning = 0; e.BurnDmg = 0; e.RedHot = false; React(Reaction.Quench, e); }
-                    else if (e.Soaked > 0) { e.Soaked = 0; e.Frozen = FreezeTicks; React(Reaction.FlashFreeze, e); }
-                    else if (e.Chill > 0) { e.Chill = 0; e.Frozen = FreezeTicks; }
+                    else if (e.Soaked > 0) { e.Soaked = 0; Freeze(e, FreezeTicks); React(Reaction.FlashFreeze, e); }
+                    else if (e.Chill > 0) { e.Chill = 0; Freeze(e, FreezeTicks); }
                 }
                 foreach (int s in hitTiles.ToArray())
                 {
                     if (Steam[s] == 0) continue;
                     Steam[s] = 0;
                     React(Reaction.Blizzard, s);
-                    foreach (var e in Enemies) if (!e.Dead && !e.Doll && TileAt(e) == s && e.Frozen == 0) { e.Soaked = 0; e.Frozen = FreezeTicks; }
+                    foreach (var e in Enemies) if (!e.Dead && !e.Doll && TileAt(e) == s && e.Frozen == 0) { e.Soaked = 0; Freeze(e, FreezeTicks); }
                     foreach (int n in m ? Level.Neighbors(s).Prepend(s).ToArray() : [s])
                         if (Markable(n) && Surf[n] is Surface.Dry or Surface.Wet or Surface.Ice)
                             Set(n, Surface.Ice, m && Surf[n] is Surface.Wet or Surface.Ice ? 0 : Dur(IceTicks));
@@ -1517,7 +1543,7 @@ public sealed class World
                 if (m) foreach (int s in hitTiles) Spike[s] = Dur(SpikeTicks);
                 break;
             case Spell.CaltropForge:
-                foreach (int s in hitTiles) { Caltrop[s] = Math.Max(Caltrop[s], Dur(CaltropTicks) * (m ? 2 : 1)); Barbed[s] |= m; }
+                foreach (int s in hitTiles) { Barbed[s] = m || Barbed[s] && Caltrop[s] > 0; Caltrop[s] = Math.Max(Caltrop[s], Dur(CaltropTicks) * (m ? 2 : 1)); }
                 break;
             case Spell.ChainHarpoon:
                 for (int i = 0; i < hitBodies.Count; i++)
@@ -1631,7 +1657,7 @@ public sealed class World
                 Lum(dmg);
                 break;
             case Spell.EclipseMonolith:
-                Lum((t.Def.Damage + fuel) * pot / 100);
+                Lum((t.Def.Damage + t.Fuel) * pot / 100);
                 break;
             case Spell.ChromaticPrism:
                 Chromatic(t, dmg, pot, m);
@@ -1678,6 +1704,8 @@ public sealed class World
                 }
                 break;
             case Spell.Spark:
+                // A spark thrown by a spark would throw another: only a Direct cast throws them.
+                if (derived) break;
                 foreach (var e in hitBodies.Take(3).ToList())
                 {
                     long ddx = e.X - t.X, ddy = e.Y - t.Y, d = Math.Max(1, (long)Math.Sqrt(ddx * ddx + ddy * ddy));
@@ -1690,9 +1718,9 @@ public sealed class World
             case Spell.GlacierShelf: foreach (int s in hitTiles) if (Surf[s] == Surface.Dry) Set(s, Surface.Ice, Dur(IceTicks)); break;
             case Spell.IcicleEaves: foreach (var e in hitBodies) Damage(e, Vertical(6 * pot / 100, e.X, e.Y), School.Frost); break;
             case Spell.CryoTomb:
-                if (hitBodies.FirstOrDefault(e => !e.Dead && e.Frozen == 0) is { } first) { first.Frozen = Dur(TombTicks) / 2; first.Cracks = 0; first.Entomber = t; }
+                if (hitBodies.FirstOrDefault(e => !e.Dead && e.Frozen == 0) is { } first) { Freeze(first, Dur(TombTicks) / 2); first.Entomber = t; }
                 break;
-            case Spell.AbsoluteZero: foreach (var e in hitBodies) if (!e.Dead && e.Chill > 0 && e.Frozen == 0) { e.Chill = 0; e.Frozen = FreezeTicks; } break;
+            case Spell.AbsoluteZero: foreach (var e in hitBodies) if (!e.Dead && e.Chill > 0 && e.Frozen == 0) { e.Chill = 0; Freeze(e, FreezeTicks); } break;
             case Spell.CrucibleSpike: foreach (int s in hitTiles) Spike[s] = Math.Max(Spike[s], Dur(SpikeTicks) / 2); break;
             case Spell.CaltropForge: foreach (int s in hitTiles) Caltrop[s] = Math.Max(Caltrop[s], Dur(CaltropTicks)); break;
             case Spell.ChainHarpoon: if (t.Spot >= 0) foreach (var e in hitBodies) Drag(e, Remaining(t.Spot), Tile); break;
@@ -1727,7 +1755,8 @@ public sealed class World
                 break;
             case Spell.TwinWaystone:
                 foreach (int s in hitTiles.ToArray())
-                    if (Surf[s] != Surface.Dry && Road(s, 0, 2) is { Count: 3 } road && Surf[road[2]] == Surface.Dry && Level.Map[road[2]] != Terrain.Spring) Set(road[2], Surf[s], SurfT[s]);
+                    if (Surf[s] != Surface.Dry && Road(s, 0, 2) is { Count: 3 } road && Surf[road[2]] == Surface.Dry && Level.Map[road[2]] != Terrain.Spring)
+                        Set(road[2], Surf[s], SurfT[s] != 0 || Surf[s] == Surface.Pitch ? SurfT[s] : Dur(Surf[s] switch { Surface.Wet => WetTicks, Surface.Ice => IceTicks, Surface.Ember => EmberTicks, _ => MireTicks }));
                 break;
             case Spell.SympatheticChime: break;
             case Spell.MartyrsKnot:
@@ -1797,7 +1826,7 @@ public sealed class World
     /// Deluge and Sluice Gate: a wash a tile back, three across Ice, less for the Heavy.
     void Wash(Enemy e)
     {
-        if (e.Doll || e.Frozen > 0) return;
+        if (e.Doll || e.Frozen > 0 || e.Stasis > 0) return;
         int n = (Surf[TileAt(e)] == Surface.Ice ? 3 : 1) * Tile / Mass(e);
         if (n > 0) Back(e, n);
     }
@@ -1869,9 +1898,16 @@ public sealed class World
         if (e.Dead) return;
         if (e.Burning > 0) { e.Burning = 0; e.BurnDmg = 0; e.RedHot = false; React(Reaction.Quench, e); }
         else if (e.Frozen > 0) { }
-        else if (e.Soaked > 0) { e.Soaked = 0; e.Frozen = FreezeTicks; e.Cracks = 0; React(Reaction.FlashFreeze, e); }
-        else if ((e.Chill += chills) >= ChillToFreeze) { e.Chill = 0; e.Frozen = FreezeTicks; e.Cracks = 0; }
+        else if (e.Soaked > 0) { e.Soaked = 0; Freeze(e, FreezeTicks); React(Reaction.FlashFreeze, e); }
+        else if ((e.Chill += chills) >= ChillToFreeze) { e.Chill = 0; Freeze(e, FreezeTicks); }
         else e.ChillT = ChillTicks;
+    }
+
+    /// Fresh ice holds for its full Brittle count; ice that is already there keeps its cracks.
+    static void Freeze(Enemy e, int ticks)
+    {
+        if (e.Frozen == 0) e.Cracks = 0;
+        e.Frozen = Math.Max(e.Frozen, ticks);
     }
 
     void IronBody(Enemy e, int dmg, bool crucible)
