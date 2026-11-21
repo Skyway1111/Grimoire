@@ -85,6 +85,70 @@ public static class Ui
         return b;
     }
 
+    static readonly (string Key, string Act)[] Bindings =
+    [
+        ("1 – 0", "Open school / cycle spells"),
+        ("Space", "Start or retry wave"),
+        ("R", "Retry current wave"),
+        ("P / F", "Pause / Cycle speed"),
+        ("G", "Open Grimoire"),
+        ("Right-click", "Sell tower / Cancel"),
+        ("Right-drag", "Orbit camera (Shift: pan)"),
+        ("Scroll / Home", "Zoom / Reset camera"),
+    ];
+
+    public static void OpenSettings(Modal modal, Action? onReset = null)
+    {
+        bool armed = false;
+        modal.Open("settings", 520, onReset != null ? 550 : 490, body =>
+        {
+            body.AddChild(Label("SETTINGS", 28, Text, Display, HorizontalAlignment.Center));
+            Button? soundBtn = null;
+            soundBtn = Button(Save.D.Muted ? "SOUND: OFF" : "SOUND: ON", () =>
+            {
+                Save.D.Muted = !Save.D.Muted;
+                Sfx.Muted = Save.D.Muted;
+                Save.Write();
+                soundBtn!.Text = Save.D.Muted ? "SOUND: OFF" : "SOUND: ON";
+            }, 17);
+            soundBtn.CustomMinimumSize = new Vector2(0, 44);
+            body.AddChild(soundBtn);
+
+            body.AddChild(Label("CONTROLS", 13, Gold, Caps, HorizontalAlignment.Center));
+            var list = new Control { CustomMinimumSize = new Vector2(0, Bindings.Length * 28), MouseFilter = Control.MouseFilterEnum.Ignore };
+            list.Draw += () =>
+            {
+                for (int i = 0; i < Bindings.Length; i++)
+                {
+                    float y = i * 28 + 20;
+                    list.DrawString(Strong, new Vector2(8, y), Bindings[i].Key, HorizontalAlignment.Left, -1, 15, GoldBright);
+                    list.DrawString(Body, new Vector2(0, y), Bindings[i].Act, HorizontalAlignment.Right, list.Size.X - 8, 15, TextDim);
+                }
+            };
+            body.AddChild(list);
+
+            if (onReset != null)
+            {
+                Button? resetBtn = null;
+                resetBtn = Button("RESET PROGRESS", () =>
+                {
+                    if (!armed) { armed = true; resetBtn!.Text = "CLICK AGAIN TO RESET"; return; }
+                    Save.D.Best.Clear();
+                    Save.D.Discovered.Clear();
+                    Save.Write();
+                    modal.Close();
+                    onReset();
+                }, 15);
+                resetBtn.CustomMinimumSize = new Vector2(0, 40);
+                body.AddChild(resetBtn);
+            }
+
+            var close = Button("CLOSE", modal.Close, 16);
+            close.CustomMinimumSize = new Vector2(0, 42);
+            body.AddChild(close);
+        }, true);
+    }
+
     public static string Hex(Color c) => c.ToHtml(false);
 
     // ---------- glossary: a capitalised game word, singular or plural, is a link wherever it is written ----------
@@ -115,7 +179,7 @@ public static class Ui
         return found;
     }
 
-    public static readonly string[] KindName = ["Laws", "Schools", "Spells", "States", "Supports", "Foes", "Rules"];
+    public static readonly string[] KindName = ["Reactions", "Schools", "Spells", "Statuses", "Supports", "Enemies", "Mechanics"];
 
     /// The glossary card: who it is, what it does in numbers, and everything else that touches it.
     public static Control TermCard(Term t, float width, int depth)
@@ -149,7 +213,7 @@ public static class Ui
             head.DrawString(Caps, new Vector2(x, 39), known ? t.Sub.ToUpperInvariant() : "??? + ???", HorizontalAlignment.Left, width - x, 12, TextDim);
         };
         box.AddChild(head);
-        if (!known) { box.AddChild(Rich("Not yet witnessed. Combine schools on the battlefield to reveal it.", 16, Muted)); return box; }
+        if (!known) { box.AddChild(Rich("Undiscovered. Combine spells in battle to unlock.", 16, Muted)); return box; }
         box.AddChild(Rich(t.Text, 16, depth: depth));
         var seen = Refs(t).GroupBy(o => o.Kind).OrderBy(g => g.Key)
             .Select(g => $"[b]{KindName[(int)g.Key].ToUpperInvariant()}[/b]  {string.Join($"[color=#{Hex(Muted)}] · [/color]", g.Select(o => Ref(o)))}").ToArray();

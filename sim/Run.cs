@@ -17,8 +17,8 @@ public sealed record WaveResult(int Wave, int Ticks, Stats Stats, string? Error,
         var s = Stats;
         foreach (var d in Damage().Where(d => d.Blocked > d.Dealt))
             yield return $"Armor blocked {100 * d.Blocked / (d.Dealt + d.Blocked)}% of {d.Name} damage.";
-        if (s.Warded > 0) yield return $"Wards swallowed {s.Warded} hits.";
-        if (s.Leaks > 0) yield return $"Leaked {string.Join(", ", s.Leaked.Select(kv => $"{kv.Value} {kv.Key}"))}: -{s.LivesLost} lives.";
+        if (s.Warded > 0) yield return $"Wards blocked {s.Warded} {(s.Warded == 1 ? "hit" : "hits")}.";
+        if (s.Leaks > 0) yield return $"Leaked {string.Join(", ", s.Leaked.Select(kv => $"{kv.Value} {kv.Key}"))} (-{s.LivesLost} {(s.LivesLost == 1 ? "life" : "lives")}).";
     }
 
     public IEnumerable<string> Lines()

@@ -22,7 +22,7 @@ public static class Book
             {
                 var b = Ui.Button(Ui.KindName[(int)k].ToUpperInvariant() + (k == Kind.Law ? $"  {found} / {Content.Reactions.Length}" : ""), () => { page = k; Open(modal); }, 15);
                 b.ToggleMode = true; b.ButtonPressed = k == page;
-                b.CustomMinimumSize = new Vector2(150, 38);
+                b.CustomMinimumSize = new Vector2(k == Kind.Law ? 186 : 146, 38);
                 tabs.AddChild(b);
             }
             var scroll = new ScrollContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill, HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled };
