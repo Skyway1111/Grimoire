@@ -6,7 +6,8 @@ render_mode unshaded, cull_disabled, depth_test_disabled, depth_draw_never, fog_
 // Contours from depth and from the normals the splats stowed in the color buffer: thin indigo ink where a form ends
 // against something farther and in concave creases, a cool lip on convex edges and upper rims, contact shadow where
 // forms meet. Then the air: mist lying on the water, haze that every light and the moon's shafts scatter in, heat
-// that bends what is seen through it, and a vignette into the void. Widths are in 1080p pixels.
+// that bends what is seen through it, a lens that softens what lies far before or behind the focus, and a vignette
+// into the void. Widths are in 1080p pixels.
 uniform sampler2D screen_tex : hint_screen_texture, filter_nearest;
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 uniform vec3 ink = vec3(0.010, 0.009, 0.030);
@@ -25,6 +26,7 @@ uniform vec3 u_moon_dir = vec3(-0.6, 0.64, -0.48);
 uniform float u_water = -0.47;
 uniform vec4 u_island = vec4(11.0, 6.5, 0.09, 0.15);
 uniform float u_mist = 1.0;
+uniform vec2 u_focus = vec2(60.0, 16.0); // distance to the focus, span of the view there
 
 const float MIST_DEEP = 0.34; // height over the water at which the mist has thinned to 1/e
 const int SHAFT_STEPS = 10;
@@ -81,7 +83,18 @@ void fragment() {
 	float d = dot(ray * reach, -INV_VIEW_MATRIX[2].xyz);
 	vec3 hit = origin + ray * reach;
 	bool surface = DEPTH(p) > 0.0;
-	if (surface && code < SOFT) {
+	// Depth of field, barely there: the diorama's near and far edges fall a little out of focus.
+	float blur = smoothstep(0.3, 0.8, abs(d - u_focus.x) / u_focus.y) * 2.4 * float(w);
+	if (blur > 0.4) {
+		for (int i = 0; i < 8; i++) {
+			float a = float(i) * 0.7854 + ign(FRAGCOORD.xy) * 6.2832;
+			vec3 tap;
+			unstow(texelFetch(screen_tex, clamp(p + ivec2(vec2(cos(a), sin(a)) * blur * (i % 2 == 0 ? 1.0 : 0.55)), ivec2(0), size - 1), 0).rgb, tap);
+			col += tap;
+		}
+		col /= 9.0;
+	}
+	if (surface && code < SOFT && blur < 1.5 * float(w)) {
 		vec3 n = code_normal(code);
 		vec2 nv = (mat3(VIEW_MATRIX) * n).xy;
 		float lit = smoothstep(0.7, 1.4, max(col.r, max(col.g, col.b)));

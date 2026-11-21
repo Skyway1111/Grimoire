@@ -1,9 +1,15 @@
-// 3D Gaussian covariance projection with exact depth on the ellipsoid's silhouette plane.
-// Returns the view-space corner for kernel coordinate uv (in sigmas), the plane's normal, and the footprint's
-// mean radius in pixels. Each screen axis is widened to at least min_px (the EWA low-pass), so a splat thinner
-// than a pixel neither sparkles nor drops out as the camera moves.
+// 3D Gaussian covariance projection with exact depth on the ellipsoid's silhouette plane, as seen along the ray from
+// the eye through its center (the view axis when orthographic), so a perspective camera gets the local affine
+// (Jacobian) footprint. Returns the view-space corner for kernel coordinate uv (in sigmas), the plane's normal, and the
+// footprint's mean radius in pixels. Each screen axis is widened to at least min_px (the EWA low-pass), so a splat
+// thinner than a pixel neither sparkles nor drops out as the camera moves.
 vec3 project_splat(mat4 modelview, mat4 projection, vec2 viewport, vec2 uv, float min_px, out vec3 normal, out float pixels) {
-	mat3 axes = mat3(modelview);
+	vec3 center = modelview[3].xyz;
+	bool perspective = projection[3][3] == 0.0;
+	vec3 back = perspective ? normalize(-center) : vec3(0.0, 0.0, 1.0);
+	vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), back));
+	mat3 frame = mat3(right, cross(back, right), back);
+	mat3 axes = transpose(frame) * mat3(modelview);
 	vec3 x = vec3(axes[0].x, axes[1].x, axes[2].x);
 	vec3 y = vec3(axes[0].y, axes[1].y, axes[2].y);
 	vec3 z = vec3(axes[0].z, axes[1].z, axes[2].z);
@@ -14,13 +20,13 @@ vec3 project_splat(mat4 modelview, mat4 projection, vec2 viewport, vec2 uv, floa
 	float yy = sqrt(max(dot(v, v), 1e-10));
 	vec3 major = vec3(xx, yx, dot(z, u));
 	vec3 minor = vec3(0.0, yy, dot(z, v) / yy);
-	normal = normalize(cross(major, minor));
-	float px = 0.5 * abs(projection[1][1]) * viewport.y; // pixels per view unit
+	normal = frame * normalize(cross(major, minor));
+	float px = 0.5 * abs(projection[1][1]) * viewport.y / (perspective ? max(-center.z, 1e-3) : 1.0); // pixels per view unit
 	float s = min_px / px;
 	pixels = 0.5 * (xx + yy) * px;
 	major *= sqrt(1.0 + s * s / dot(major.xy, major.xy));
 	minor *= sqrt(1.0 + s * s / (yy * yy));
-	return modelview[3].xyz + major * uv.x + minor * uv.y;
+	return center + frame * (major * uv.x + minor * uv.y);
 }
 
 // Interleaved gradient noise: a per-pixel threshold with no visible structure at native resolution.

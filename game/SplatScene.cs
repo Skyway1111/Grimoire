@@ -29,7 +29,9 @@ public partial class SplatScene : Node3D
 
     /// Most rows the 3D view renders; a taller window is upscaled from this. --rows sets it.
     public static float Rows = 2160;
-    /// --debug view of the resolve pass: 1 shows the surface normals.
+    /// Field of view of the telephoto lens in degrees; 0 is orthographic. --fov sets it.
+    public static float Fov = 24;
+    /// --debug view of the resolve pass: 1 shows the surface normals, 2 the air alone.
     public static int Debug;
 
     // Night exposure through AgX: only light sources pass the glow threshold, so bloom is the colored aura of a white-hot core.
@@ -502,18 +504,19 @@ public partial class SplatScene : Node3D
     static readonly string[] Ruins = ["fern0", "fern1", "mushroom2", "flowers2", "masonry", "foxfire", "grass1", "boulder2", "pebbles"];
     static readonly string[] Undergrowth = ["fern0", "fern1", "mushroom0", "mushroom1", "log", "stump", "grass1", "bush0"];
 
-    static Camera3D Camera(Node3D root, Vector3 at, Vector3 eye, float height, bool horizontal = false)
+    static Camera3D Camera(Node3D root, bool horizontal = false)
     {
-        var cam = new Camera3D { Projection = Camera3D.ProjectionType.Orthogonal, Size = height, Near = 0.05f, Far = 85, Current = true, Environment = Night, CullMask = Land | Movers | Effect | Screen };
+        var cam = new Camera3D {
+            Projection = Fov > 0 ? Camera3D.ProjectionType.Perspective : Camera3D.ProjectionType.Orthogonal, Fov = Mathf.Max(Fov, 1),
+            Near = 0.5f, Far = 160, Current = true, Environment = Night, CullMask = Land | Movers | Effect | Screen
+        };
         if (horizontal) cam.KeepAspect = Camera3D.KeepAspectEnum.Width;
-        // Fullscreen 3D pixel-art ink outline + contact AO post-process quad mounted directly to the camera.
+        // The resolve pass rides on the camera as a fullscreen quad.
         cam.AddChild(new MeshInstance3D {
             Mesh = PostQuad, MaterialOverride = inkPost, ExtraCullMargin = 16384f, Layers = Screen,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
         });
         root.AddChild(cam);
-        cam.Position = at + eye * 32;
-        cam.LookAt(at);
         return cam;
     }
 
@@ -648,25 +651,31 @@ public partial class SplatScene : Node3D
         Reflect();
     }
 
+    // How much of the world the view spans at the focus, along the camera's kept axis.
+    float span = 16;
+
+    /// Aims the camera from its orbit angles. A lens stands back far enough to see the span an orthographic view would.
     public void FrameCamera()
     {
         if (camera == null) return;
-        var eye = new Vector3(Mathf.Sin(yaw) * Mathf.Cos(pitch), Mathf.Sin(pitch), Mathf.Cos(yaw) * Mathf.Cos(pitch));
-        camera.Position = focus + eye * 35;
-        camera.LookAt(focus);
-        if (level == null)
+        if (level != null)
         {
-            camera.TranslateObjectLocal(Vector3.Left * sideShift);
-            return;
+            var size = GetViewport().GetVisibleRect().Size;
+            float s = Mathf.Abs(Mathf.Sin(yaw)), c = Mathf.Abs(Mathf.Cos(yaw));
+            float width = c * level.W + s * level.H + 1;
+            float height = (s * level.W + c * level.H) * Mathf.Sin(pitch) + 2.3f * Mathf.Cos(pitch) + 0.7f;
+            float aspect = size.Y / Mathf.Max(size.X, 1);
+            float fit = Mathf.Max(width * aspect, height);
+            float inspection = Mathf.Max(level.W * aspect, level.H * 0.7f + 2);
+            span = Mathf.Lerp(inspection, fit, Mathf.SmoothStep(0.62f, 1, zoom)) * zoom;
         }
-        var size = GetViewport().GetVisibleRect().Size;
-        float s = Mathf.Abs(Mathf.Sin(yaw)), c = Mathf.Abs(Mathf.Cos(yaw));
-        float width = c * level.W + s * level.H + 1;
-        float height = (s * level.W + c * level.H) * Mathf.Sin(pitch) + 2.3f * Mathf.Cos(pitch) + 0.7f;
-        float aspect = size.Y / Mathf.Max(size.X, 1);
-        float fit = Mathf.Max(width * aspect, height);
-        float inspection = Mathf.Max(level.W * aspect, level.H * 0.7f + 2);
-        camera.Size = Mathf.Lerp(inspection, fit, Mathf.SmoothStep(0.62f, 1, zoom)) * zoom;
+        float away = Fov > 0 ? span / (2 * Mathf.Tan(Mathf.DegToRad(Fov) / 2)) : 60;
+        var eye = new Vector3(Mathf.Sin(yaw) * Mathf.Cos(pitch), Mathf.Sin(pitch), Mathf.Cos(yaw) * Mathf.Cos(pitch));
+        camera.Size = span;
+        camera.Position = focus + eye * away;
+        camera.LookAt(focus);
+        if (level == null) camera.TranslateObjectLocal(Vector3.Left * sideShift);
+        inkPost.SetShaderParameter("u_focus", new Vector2(away, span));
     }
 
     public void Load(Level lv)
@@ -687,7 +696,7 @@ public partial class SplatScene : Node3D
         portals.Clear();
         lanterns.Clear();
         Effects(stage, new Aabb(new Vector3(-8, -2, -8), new Vector3(lv.W + 16, 12, lv.H + 16)));
-        camera = Camera(stage, Vector3.Zero, new Vector3(0, 1, 1), 16);
+        camera = Camera(stage);
         Island(new Vector2(lv.W * 0.5f, lv.H * 0.5f), new Vector2(lv.W * 0.56f, lv.H * 0.64f));
         ResetCamera();
         BuildMap(lv, Water(stage, new Vector3(focus.X, -0.47f, focus.Z), new Vector2(150, 150)));
@@ -862,7 +871,8 @@ public partial class SplatScene : Node3D
             float width = keys.Length * 1.6f;
             Island(new Vector2(0, 0), new Vector2(width, 6));
             root.focus = root.targetFocus = new Vector3(0, keys.Any(k => k.StartsWith("tower_")) ? 1.0f : 0.55f, 0);
-            root.camera = Camera(root, root.focus, Vector3.Back, span > 0 ? span : width + 0.6f, true);
+            root.camera = Camera(root, true);
+            root.span = span > 0 ? span : width + 0.6f;
             if (span > 0) root.focus = root.targetFocus = new Vector3(0, span * 0.24f, 0);
             root.yaw = root.targetYaw = yaw; root.pitch = root.targetPitch = pitch; root.zoom = root.targetZoom = 1;
             root.FrameCamera();
@@ -906,7 +916,8 @@ public partial class SplatScene : Node3D
         {
             Island(new Vector2(0, -1.2f), new Vector2(5.8f, 4.6f));
             root.focus = root.targetFocus = new Vector3(0, 1.80f, 0);
-            root.camera = Camera(root, root.focus, new Vector3(0, 0.3f, 1), 12.2f, true);
+            root.camera = Camera(root, true);
+            root.span = 12.2f;
             root.yaw = root.targetYaw = 0.18f; root.pitch = root.targetPitch = 0.25f; root.zoom = root.targetZoom = 1f;
             root.sideShift = 2.55f;
             root.FrameCamera();
