@@ -650,7 +650,7 @@ function sentinel(s, d, full) {
   s.lights = lights;
 }
 const drama = { amb: 0.2, sky: 0.3, aoK: 2.1, smooth: 2.6 };
-bake('drake', 0.053, s => sentinel(s, 0.050, false), drama);
+bake('drake', 0.038, s => sentinel(s, 0.036, false), drama);
 bake('reliquary', 0.031, s => sentinel(s, 0.029, true), drama);
 
 // ============================================================================

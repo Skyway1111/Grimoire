@@ -13,7 +13,9 @@ public partial class SplatScene : Node3D
     static readonly Dictionary<string, Splat[]> Catalog = [];
     static readonly Dictionary<string, MultiMesh> Models = [];
     static ArrayMesh? splatMesh;
-    static ShaderMaterial gaussian = null!, radiance = null!, umbra = null!, inkPost = null!, irisMaterial = null!;
+    static ShaderMaterial gaussian = null!, paint = null!, radiance = null!, umbra = null!, inkPost = null!, irisMaterial = null!;
+    /// Sets a parameter of the splat shader: its opaque pass and the paint pass that follows it.
+    static void Splats(string name, Variant value) { gaussian.SetShaderParameter(name, value); paint.SetShaderParameter(name, value); }
     const string Assets = "res://splats/";
 
     // One triangle with inradius 0.5 per splat: at art resolution vertices cost more than the corner fragments it wastes.
@@ -34,6 +36,8 @@ public partial class SplatScene : Node3D
     public static float Fov = 24;
     /// --debug view of the resolve pass: 1 shows the surface normals, 2 the air alone.
     public static int Debug;
+    /// --look: the style being tried.
+    public static int Look = 1;
 
     // Night exposure through AgX: only light sources pass the glow threshold, so bloom is the colored aura of a white-hot core.
     static readonly Godot.Environment Night = new() {
@@ -43,9 +47,12 @@ public partial class SplatScene : Node3D
         GlowHdrLuminanceCap = 24, GlowBlendMode = Godot.Environment.GlowBlendModeEnum.Additive
     };
 
-    // Views of one world. Child viewports draw before the main one; a marker bit in a camera's cull mask tells the splat
-    // shader which view it is drawing: the moon's (depth of whatever moves) or the water's (the world mirrored).
-    const uint Land = 1, Movers = 2, Effect = 4, Screen = 8, Mirrored = 16, ShadowView = 1 << 18, MirrorView = 1 << 19;
+    // Views of one world. Child viewports draw before the main one; a marker bit in a camera's cull mask tells the
+    // shaders which view they are drawing: the moon's (depth of whatever moves), the water's (the world mirrored), the
+    // front view (the surface the eye meets first, as depth and normal) or the paint view (every splat laid on that
+    // surface as a weighted color). The main view draws none of the world: it resolves those two into the picture.
+    const uint Land = 1, Movers = 2, Effect = 4, Screen = 8, Mirrored = 16, Lights = 32, Wet = 64,
+        ShadowView = 1 << 18, MirrorView = 1 << 19, FrontView = 1 << 20, PaintView = 1 << 21;
     static readonly Godot.Environment Plain = new() { BackgroundMode = Godot.Environment.BGMode.Color, BackgroundColor = Colors.Black },
         Distant = new() { BackgroundMode = Godot.Environment.BGMode.Color, BackgroundColor = new Color(1, 1, 0) };
 
@@ -61,9 +68,9 @@ public partial class SplatScene : Node3D
     /// Renders the scene inside host at up to Rows rows.
     public static void Mount(Control host, SplatScene scene)
     {
-        var viewport = new SubViewport { OwnWorld3D = true, ScreenSpaceAA = Viewport.ScreenSpaceAAEnum.Smaa };
+        var viewport = new SubViewport { OwnWorld3D = true, ScreenSpaceAA = Look == 3 ? Viewport.ScreenSpaceAAEnum.Disabled : Viewport.ScreenSpaceAAEnum.Smaa };
         viewport.AddChild(scene);
-        var holder = new SubViewportContainer { TextureFilter = CanvasItem.TextureFilterEnum.Linear, MouseFilter = Control.MouseFilterEnum.Ignore };
+        var holder = new SubViewportContainer { TextureFilter = Look == 3 ? CanvasItem.TextureFilterEnum.Nearest : CanvasItem.TextureFilterEnum.Linear, MouseFilter = Control.MouseFilterEnum.Ignore };
         holder.AddChild(viewport);
         host.AddChild(holder);
         void Fit()
@@ -86,8 +93,9 @@ public partial class SplatScene : Node3D
     float pixelScale = 1;
 
     /// One Gaussian of a sculpture: its ramp row, kind (Solid..Glow), sky light and openness from the bake, surface normal,
-    /// and what the map bakes into it: lantern light, water bounce, how much of the moon it sees.
-    readonly record struct Splat(Transform3D Transform, Vector3 Normal, int Row, int Kind, float Light, float Open, float Bend, float Lamp = 0, float Bounce = 0, float Moon = 1, bool Paved = false);
+    /// how it curves and how its light changes across one footprint, and what the map bakes into it: lantern light,
+    /// water bounce, how much of the moon it sees.
+    readonly record struct Splat(Transform3D Transform, Vector3 Normal, int Row, int Kind, float Light, float Open, float Bend, Vector3 Slope, float Lamp = 0, float Bounce = 0, float Moon = 1, bool Paved = false);
     const int Solid = 0, Glow = 3;
     static readonly Color HostileRim = new(0.85f, 0.15f, 0.07f, 0.17f), FrozenRim = new(0.27f, 0.65f, 0.94f, 0.30f);
     readonly Dictionary<int, Node3D> walls = [];
@@ -105,8 +113,8 @@ public partial class SplatScene : Node3D
     protected Node3D stage = null!;
     readonly List<(MultiMeshInstance3D Fine, MultiMeshInstance3D Wide, Aabb Bounds)> terrainDetail = [];
     protected ShaderMaterial? waterMat;
-    Camera3D? mirror;
-    SubViewport? mirrorView;
+    Camera3D? mirror, frontCam, paintCam;
+    SubViewport? mirrorView, frontView, paintView;
     float waterLevel;
     protected Level level = null!;
     Vector3 focus, targetFocus;
@@ -174,13 +182,13 @@ public partial class SplatScene : Node3D
     protected void FlushLights()
     {
         now += (float)GetProcessDeltaTime();
-        foreach (var material in new[] { gaussian, inkPost, waterMat })
+        foreach (var material in new[] { gaussian, paint, inkPost, waterMat })
         {
             material?.SetShaderParameter("u_light_pos", lightPos);
             material?.SetShaderParameter("u_light_col", lightCol);
             material?.SetShaderParameter("u_light_count", lightCount);
         }
-        gaussian.SetShaderParameter("u_light_core", lightCore);
+        Splats("u_light_core", lightCore);
         inkPost.SetShaderParameter("u_heat", heat);
         inkPost.SetShaderParameter("u_heat_gain", heatGain);
         inkPost.SetShaderParameter("u_heat_count", heatCount);
@@ -194,26 +202,28 @@ public partial class SplatScene : Node3D
     static void LoadCatalog()
     {
         if (Catalog.Count != 0) return;
-        gaussian = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "gaussian.gdshader") };
+        paint = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "paint.gdshader") };
+        gaussian = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "gaussian.gdshader"), NextPass = paint };
         var mineral = new NoiseTexture3D {
             Width = 64, Height = 64, Depth = 64, Seamless = true,
             Noise = new FastNoiseLite { Seed = 781, Frequency = 0.095f, FractalOctaves = 3 }
         };
-        gaussian.SetShaderParameter("mineral", mineral);
+        Splats("mineral", mineral);
         irisMaterial = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "iris.gdshader") };
         irisMaterial.SetShaderParameter("cloud", mineral);
         radiance = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "radiance.gdshader"), RenderPriority = 5 };
         umbra = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "shade.gdshader"), RenderPriority = 1 };
         inkPost = new ShaderMaterial { Shader = GD.Load<Shader>(Assets + "ink_post.gdshader"), RenderPriority = -10 };
         inkPost.SetShaderParameter("debug", Debug);
+        inkPost.SetShaderParameter("u_look", Look);
+        Splats("u_look", Look);
         var bytes = Godot.FileAccess.GetFileAsBytes(CatalogPath);
         if (bytes.Length == 0) throw new InvalidDataException($"Missing splat catalog {CatalogPath}");
         using var unpacked = new MemoryStream();
         using (var zip = new GZipStream(new MemoryStream(bytes), CompressionMode.Decompress)) zip.CopyTo(unpacked);
         unpacked.Position = 0;
         using var reader = new BinaryReader(unpacked);
-        var version = reader.ReadUInt32();
-        if (version is not (0x334b4e49 or 0x344b4e49)) throw new InvalidDataException("Unknown splat catalog. Run node art/bake.cjs.");
+        if (reader.ReadUInt32() != 0x354b4e49) throw new InvalidDataException("Unknown splat catalog. Run node art/bake.cjs.");
         SplatLight.FirstRow = reader.ReadByte();
         int rows = SplatLight.FirstRow + SplatLight.Ramps.Length;
         var image = Image.CreateEmpty(8, rows, false, Image.Format.Rgba8);
@@ -236,8 +246,8 @@ public partial class SplatScene : Node3D
                 image.SetPixel(k, r, c with { A = length * 16 / 255f });
             }
         }
-        gaussian.SetShaderParameter("palette", ImageTexture.CreateFromImage(image));
-        gaussian.SetShaderParameter("finishes", ImageTexture.CreateFromImage(finishes));
+        Splats("palette", ImageTexture.CreateFromImage(image));
+        Splats("finishes", ImageTexture.CreateFromImage(finishes));
         while (unpacked.Position < unpacked.Length)
         {
             string key = System.Text.Encoding.ASCII.GetString(reader.ReadBytes(reader.ReadByte()));
@@ -249,17 +259,12 @@ public partial class SplatScene : Node3D
                 var y = new Vector3(0, reader.ReadSingle(), reader.ReadSingle());
                 var z = new Vector3(0, 0, reader.ReadSingle());
                 int row = reader.ReadByte(), light = reader.ReadByte(), kind = reader.ReadByte(), open = reader.ReadByte();
-                int a = reader.ReadSByte(), b = reader.ReadSByte(), c = reader.ReadSByte();
-                reader.ReadByte();
-                var n = new Vector3(a, b, c);
-                float bend = 0;
-                if (version == 0x344b4e49)
-                {
-                    n = new Vector3(a, 127 - Math.Abs(a) - Math.Abs(b), b);
-                    if (n.Y < 0) n = new Vector3((127 - Math.Abs(b)) * (a < 0 ? -1 : 1), n.Y, (127 - Math.Abs(a)) * (b < 0 ? -1 : 1));
-                    bend = c / 127f;
-                }
-                splats[i] = new(new Transform3D(new Basis(x, y, z), p), n.Normalized(), row, kind, light / 255f, open / 255f, bend);
+                int a = reader.ReadSByte(), b = reader.ReadSByte();
+                var n = new Vector3(a, 127 - Math.Abs(a) - Math.Abs(b), b);
+                if (n.Y < 0) n = new Vector3((127 - Math.Abs(b)) * (a < 0 ? -1 : 1), n.Y, (127 - Math.Abs(a)) * (b < 0 ? -1 : 1));
+                float bend = reader.ReadSByte() / 127f;
+                var slope = new Vector3(reader.ReadSByte(), reader.ReadSByte(), reader.ReadSByte()) / 254f;
+                splats[i] = new(new Transform3D(new Basis(x, y, z), p), n.Normalized(), row, kind, light / 255f, open / 255f, bend, slope);
             }
             Catalog.Add(key, splats);
         }
@@ -292,7 +297,7 @@ public partial class SplatScene : Node3D
 
     void Effects(Node3D parent, Aabb bounds)
     {
-        parent.AddChild(light = new SplatLight(radiance) { CustomAabb = bounds, Layers = Effect });
+        parent.AddChild(light = new SplatLight(radiance) { CustomAabb = bounds, Layers = Lights });
         parent.AddChild(ink = new SplatLight(gaussian) { CustomAabb = bounds, Layers = Effect });
         parent.AddChild(shade = new SplatLight(umbra) { CustomAabb = bounds, Layers = Screen });
     }
@@ -312,9 +317,11 @@ public partial class SplatScene : Node3D
         }
     }
 
-    // Instance layout the shaders read. COLOR: row + 256 kind, sky light (7 bits) + 128 openness (4 bits), lantern, bounce.
-    // CUSTOM.xy holds the octahedral normal. Rigid splats pack moonlight (+2 for paving) and bend in zw.
-    // Creatures use zw for stride and lift, with lift biased by 2 to distinguish it from bend.
+    // Instance layout the shaders read; a channel holds eleven bits exactly. COLOR: row + 256 kind, sky light (7 bits)
+    // + 128 openness (4 bits), lantern (5 bits, to 2) + 32 bounce (5 bits), and the light's slope along the normal's two
+    // tangents (5 bits each, biased by 16; 0 is none). CUSTOM.xy holds the octahedral normal. Rigid splats pack
+    // moonlight (+2 for paving) and bend in zw. Creatures use zw for stride and lift, with lift biased by 2 to distinguish
+    // it from bend.
     static MultiMesh Pack(IReadOnlyList<Splat> splats, bool creature = false, bool flying = false)
     {
         var data = new float[splats.Count * 20];
@@ -324,8 +331,13 @@ public partial class SplatScene : Node3D
         {
             var s = splats[i];
             var t = s.Transform;
+            // The normal's tangent frame, singular only straight down; gaussian.gdshader builds the same one.
+            float fa = 1 / (1 + Mathf.Max(s.Normal.Y, -0.9999f)), fb = -s.Normal.X * s.Normal.Z * fa;
+            int su = Mathf.RoundToInt(Mathf.Clamp(s.Slope.Dot(new Vector3(1 - s.Normal.X * s.Normal.X * fa, -s.Normal.X, fb)) * 192, -15, 15));
+            int sv = Mathf.RoundToInt(Mathf.Clamp(s.Slope.Dot(new Vector3(fb, -s.Normal.Z, 1 - s.Normal.Z * s.Normal.Z * fa)) * 192, -15, 15));
             WriteInstance(data, j, t.Basis, t.Origin, new Color(s.Row + 256 * s.Kind,
-                (int)(Mathf.Clamp(s.Light, 0, 1) * 127.99f) + 128 * (int)(Mathf.Clamp(s.Open, 0, 1) * 15.99f), s.Lamp, s.Bounce));
+                (int)(Mathf.Clamp(s.Light, 0, 1) * 127.99f) + 128 * (int)(Mathf.Clamp(s.Open, 0, 1) * 15.99f),
+                (int)(Mathf.Clamp(s.Lamp, 0, 2) * 15.99f) + 32 * (int)(Mathf.Clamp(s.Bounce, 0, 1) * 31.99f), su == 0 && sv == 0 ? 0 : su + 16 + 32 * (sv + 16)));
             var n = s.Normal / (Mathf.Abs(s.Normal.X) + Mathf.Abs(s.Normal.Y) + Mathf.Abs(s.Normal.Z));
             if (n.Y < 0) n = new Vector3((1 - Mathf.Abs(n.Z)) * (n.X >= 0 ? 1 : -1), 0, (1 - Mathf.Abs(n.X)) * (n.Z >= 0 ? 1 : -1));
             data[j + 16] = n.X; data[j + 17] = n.Z; data[j + 18] = s.Moon + (s.Paved ? 2 : 0);
@@ -385,7 +397,8 @@ public partial class SplatScene : Node3D
             Mean = Mean with {
                 Transform = new Transform3D(b, p + delta * f), Normal = Mean.Normal.Lerp(s.Normal, f),
                 Light = Mathf.Lerp(Mean.Light, s.Light, f), Open = Mathf.Lerp(Mean.Open, s.Open, f), Moon = Mathf.Lerp(Mean.Moon, s.Moon, f),
-                Lamp = Mathf.Lerp(Mean.Lamp, s.Lamp, f), Bounce = Mathf.Lerp(Mean.Bounce, s.Bounce, f), Bend = Mathf.Lerp(Mean.Bend, s.Bend, f)
+                Lamp = Mathf.Lerp(Mean.Lamp, s.Lamp, f), Bounce = Mathf.Lerp(Mean.Bounce, s.Bounce, f), Bend = Mathf.Lerp(Mean.Bend, s.Bend, f),
+                Slope = Mean.Slope.Lerp(s.Slope, f)
             };
         }
 
@@ -459,13 +472,14 @@ public partial class SplatScene : Node3D
     static void Stamp(List<Splat> target, string key, Transform3D matrix, float shade, bool paved = false)
     {
         var turn = matrix.Basis.Inverse().Transposed();
+        var spin = matrix.Basis.Orthonormalized();
         foreach (var s in Catalog[key])
         {
             var m = matrix.Basis * s.Transform.Basis;
             Vector3 r0 = m.Row0, r1 = m.Row1, r2 = m.Row2;
             target.Add(s with {
                 Transform = new Transform3D(Factor(new(r0.Dot(r0), r1.Dot(r1), r2.Dot(r2)), new(r1.Dot(r0), r2.Dot(r0), r2.Dot(r1))), matrix * s.Transform.Origin),
-                Normal = (turn * s.Normal).Normalized(), Light = Mathf.Min(0.999f, s.Light * shade), Paved = paved
+                Normal = (turn * s.Normal).Normalized(), Slope = spin * s.Slope, Light = Mathf.Min(0.999f, s.Light * shade), Paved = paved
             });
         }
     }
@@ -555,13 +569,13 @@ public partial class SplatScene : Node3D
         cast.Transform = eye;
         (cast.Size, cast.Near, cast.Far) = (span, 0.5f, 64);
         var land = ImageTexture.CreateFromImage(image);
-        foreach (var material in new[] { gaussian, inkPost })
+        foreach (var material in new[] { gaussian, paint, inkPost })
         {
             material.SetShaderParameter("u_shadow", toMap);
             material.SetShaderParameter("u_shadow_land", land);
             material.SetShaderParameter("u_moon_dir", Moon);
         }
-        gaussian.SetShaderParameter("u_shadow_movers", movers.GetTexture());
+        Splats("u_shadow_movers", movers.GetTexture());
         inkPost.SetShaderParameter("u_water", waterLevel);
         inkPost.SetShaderParameter("u_mist", waterMat == null ? 0f : 1f);
     }
@@ -591,11 +605,11 @@ public partial class SplatScene : Node3D
     static readonly string[] Ruins = ["fern0", "fern1", "mushroom2", "flowers2", "masonry", "foxfire", "grass1", "boulder2", "pebbles"];
     static readonly string[] Undergrowth = ["fern0", "fern1", "mushroom0", "mushroom1", "log", "stump", "grass1", "bush0"];
 
-    static Camera3D Camera(Node3D root, bool horizontal = false)
+    Camera3D Camera(Node3D root, bool horizontal = false)
     {
         var cam = new Camera3D {
             Projection = Fov > 0 ? Camera3D.ProjectionType.Perspective : Camera3D.ProjectionType.Orthogonal, Fov = Mathf.Max(Fov, 1),
-            Near = 0.5f, Far = 160, Current = true, Environment = Night, CullMask = Land | Movers | Effect | Screen
+            Near = 0.5f, Far = 160, Current = true, Environment = Night, CullMask = Screen | Lights
         };
         if (horizontal) cam.KeepAspect = Camera3D.KeepAspectEnum.Width;
         // The resolve pass rides on the camera as a fullscreen quad.
@@ -604,6 +618,12 @@ public partial class SplatScene : Node3D
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
         });
         root.AddChild(cam);
+        // The paint view holds the front view as its child, so the front view is drawn first.
+        paintCam = View(root, new Vector2I(2, 2), Land | Movers | Effect | Wet | PaintView, Plain, out paintView);
+        paintView.TransparentBg = true;
+        frontCam = View(paintView, new Vector2I(2, 2), Land | Movers | Effect | Wet | FrontView, Plain, out frontView);
+        foreach (var material in new[] { paint, inkPost, radiance, umbra, irisMaterial }) material.SetShaderParameter("u_front", frontView.GetTexture());
+        inkPost.SetShaderParameter("u_paint", paintView.GetTexture());
         return cam;
     }
 
@@ -620,38 +640,50 @@ public partial class SplatScene : Node3D
             material.SetShaderParameter("shallows", new Color("103256"));
         }
         root.AddChild(new MeshInstance3D {
-            Mesh = new PlaneMesh { Size = size }, MaterialOverride = material, Position = at, Layers = Screen,
+            Mesh = new PlaneMesh { Size = size }, MaterialOverride = material, Position = at, Layers = Wet,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
         });
         waterMat = material;
         waterLevel = at.Y;
-        mirror = View(root, new Vector2I(2, 2), Mirrored | Movers | Effect | MirrorView, Plain, out mirrorView);
+        mirror = View(root, new Vector2I(2, 2), Mirrored | Movers | Effect | Lights | MirrorView, Plain, out mirrorView);
         material.SetShaderParameter("mirror", mirrorView.GetTexture());
+        material.SetShaderParameter("u_front", frontView!.GetTexture());
         material.SetShaderParameter("u_moon_dir", Moon);
-        gaussian.SetShaderParameter("u_water", at.Y);
-        Reflect();
+        Splats("u_water", at.Y);
+        FollowCamera();
         return material;
     }
 
-    // The mirror camera is the main one reflected in the water plane and turned upside down (so it stays right-handed);
-    // the water reads its picture flipped back.
-    void Reflect()
+    // The other views follow the main camera: the front and paint views through the same lens, the mirror from under
+    // the water plane and turned upside down (so it stays right-handed); the water reads its picture flipped back.
+    void FollowCamera()
     {
-        if (mirror == null || !IsInstanceValid(mirror)) return;
-        var size = (Vector2I)(GetViewport().GetVisibleRect().Size / 2).Max(Vector2.One * 2);
-        if (mirrorView!.Size != size) mirrorView.Size = size;
+        if (camera == null || !IsInstanceValid(camera)) return;
+        var size = (Vector2I)GetViewport().GetVisibleRect().Size.Max(Vector2.One * 2);
         var t = camera.GlobalTransform;
+        void Match(Camera3D cam, SubViewport view, Vector2I pixels, Transform3D at, float flip)
+        {
+            if (view.Size != pixels) view.Size = pixels;
+            cam.Transform = at;
+            (cam.Projection, cam.Size, cam.Fov, cam.Near, cam.Far, cam.KeepAspect, cam.HOffset, cam.VOffset) =
+                (camera.Projection, camera.Size, camera.Fov, camera.Near, camera.Far, camera.KeepAspect, camera.HOffset, flip * camera.VOffset);
+        }
+        if (IsInstanceValid(frontCam))
+        {
+            Match(frontCam!, frontView!, size, t, 1);
+            Match(paintCam!, paintView!, size, t, 1);
+        }
         static Vector3 Flip(Vector3 v) => new(v.X, -v.Y, v.Z);
-        mirror.Transform = new Transform3D(new Basis(Flip(t.Basis.X), -Flip(t.Basis.Y), Flip(t.Basis.Z)), t.Origin with { Y = 2 * waterLevel - t.Origin.Y });
-        (mirror.Projection, mirror.Size, mirror.Fov, mirror.Near, mirror.Far, mirror.KeepAspect, mirror.HOffset, mirror.VOffset) =
-            (camera.Projection, camera.Size, camera.Fov, camera.Near, camera.Far, camera.KeepAspect, camera.HOffset, -camera.VOffset);
+        if (IsInstanceValid(mirror))
+            Match(mirror!, mirrorView!, (size / 2).Max(Vector2I.One * 2),
+                new Transform3D(new Basis(Flip(t.Basis.X), -Flip(t.Basis.Y), Flip(t.Basis.Z)), t.Origin with { Y = 2 * waterLevel - t.Origin.Y }), -1);
     }
 
     static Vector4 island;
     static void Island(Vector2 center, Vector2 radius)
     {
         island = new Vector4(center.X, center.Y, 1 / radius.X, 1 / radius.Y);
-        gaussian.SetShaderParameter("u_island", island);
+        Splats("u_island", island);
         inkPost.SetShaderParameter("u_island", island);
     }
 
@@ -769,7 +801,7 @@ public partial class SplatScene : Node3D
         camera.LookAt(focus);
         if (level == null) camera.TranslateObjectLocal(Vector3.Left * sideShift);
         inkPost.SetShaderParameter("u_focus", new Vector2(away, span));
-        Reflect();
+        FollowCamera();
     }
 
     public void Load(Level lv)
@@ -1001,7 +1033,7 @@ public partial class SplatScene : Node3D
     }
 
     float titleClock;
-    protected static void BindSurfaceMap(ImageTexture texture) => gaussian.SetShaderParameter("surface_map", texture);
+    protected static void BindSurfaceMap(ImageTexture texture) => Splats("surface_map", texture);
 
     /// Dev view: catalog models in a row on flagstones under a warm and a cool lamp.
     public static SplatScene Gallery(string[] keys, float yaw, float pitch, float span = 0)
@@ -1013,7 +1045,7 @@ public partial class SplatScene : Node3D
             float width = keys.Length * 1.6f;
             Island(new Vector2(0, 0), new Vector2(width, 6));
             root.focus = root.targetFocus = new Vector3(0, keys.Any(k => k.StartsWith("tower_")) ? 1.0f : 0.55f, 0);
-            root.camera = Camera(root, true);
+            root.camera = root.Camera(root, true);
             root.span = span > 0 ? span : width + 0.6f;
             if (span > 0) root.focus = root.targetFocus = new Vector3(0, span * 0.24f, 0);
             root.yaw = root.targetYaw = yaw; root.pitch = root.targetPitch = pitch; root.zoom = root.targetZoom = 1;
@@ -1064,7 +1096,7 @@ public partial class SplatScene : Node3D
         {
             Island(new Vector2(0, -1.2f), new Vector2(5.8f, 4.6f));
             root.focus = root.targetFocus = new Vector3(0, 1.80f, 0);
-            root.camera = Camera(root, true);
+            root.camera = root.Camera(root, true);
             root.span = 12.2f;
             root.yaw = root.targetYaw = 0.18f; root.pitch = root.targetPitch = 0.25f; root.zoom = root.targetZoom = 1f;
             root.sideShift = 2.55f;
@@ -1299,7 +1331,7 @@ public partial class SplatScene : Node3D
         {
             camera.HOffset = shake.X;
             camera.VOffset = shake.Y;
-            Reflect();
+            FollowCamera();
         }
         frame++;
         if (world != null)

@@ -316,8 +316,6 @@ public partial class WorldView : SplatScene
             if (board.Pedestals.TryGetValue(t, out var s))
             {
                 var c = SchoolLight(s.Carrier);
-                light.Ellipsoid(p + Up(0.105f), new Vector3(0.70f, 0.015f, 0.70f), c with { A = 0.07f });
-                light.Dot(p + Up(1.44f), 0.34f, c with { A = 0.08f });
                 // The ring the plinth stands in is the infusion's color (the carrier's when pure).
                 Ring(p + Up(0.115f), 0.47f, 0.011f, I(s.Infusion ?? s.Carrier, 0.74f), 40);
                 AddLight(p + Up(1.44f), 4.2f, c, s.Resonant ? 1.05f : 0.78f, 3.0f, 0.95f);

@@ -10,6 +10,7 @@ uniform vec4 shoal : source_color = vec4(0.014, 0.060, 0.085, 1.0);
 uniform vec4 sheen : source_color = vec4(0.24, 0.56, 0.62, 1.0);
 uniform vec4 shallows : source_color = vec4(0.02, 0.20, 0.23, 1.0);
 uniform sampler2D mirror : filter_linear, repeat_disable; // drawn upside down
+uniform sampler2D u_front : filter_nearest, repeat_disable;
 uniform sampler2D land : filter_linear, repeat_disable;   // height of the banks
 uniform vec4 land_bounds;
 uniform vec2 focal = vec2(11.0, 7.0);
@@ -46,6 +47,12 @@ void vertex() {
 }
 
 void fragment() {
+	// The front view takes where the water lies; the paint view its color, where the water is what the eye meets.
+	if ((CAMERA_VISIBLE_LAYERS & FRONT_VIEW) != 0u) {
+		ALBEDO = vec3(pack_depth(-VERTEX.z), float(SOFT));
+	} else if (-VERTEX.z > unpack_depth(texelFetch(u_front, ivec2(FRAGCOORD.xy), 0).rg) + 0.02) {
+		discard;
+	} else {
 	vec2 p = at.xz;
 	float time = TIME;
 	vec3 eye = PROJECTION_MATRIX[3][3] == 0.0 ? normalize(INV_VIEW_MATRIX[3].xyz - at) : INV_VIEW_MATRIX[2].xyz;
@@ -117,5 +124,6 @@ void fragment() {
 	color = mix(color, sheen.rgb, foam * 0.55);
 
 	float void_ = smoothstep(1.0, 1.7, length((p - island.xy) * island.zw));
-	ALBEDO = stow(color * (1.0 - void_), SOFT);
+	ALBEDO = color * (1.0 - void_);
+	}
 }

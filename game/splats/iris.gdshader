@@ -3,6 +3,7 @@ render_mode unshaded, cull_disabled, fog_disabled;
 #include "res://splats/project.gdshaderinc"
 
 uniform sampler3D cloud : repeat_enable, filter_linear;
+uniform sampler2D u_front : filter_nearest, repeat_disable;
 instance uniform vec4 hue : source_color = vec4(0.58, 0.30, 0.95, 1.0);
 varying vec3 stone;
 
@@ -14,6 +15,12 @@ void vertex() {
 }
 
 void fragment() {
+	bool mirrored = (CAMERA_VISIBLE_LAYERS & MIRROR_VIEW) != 0u;
+	if ((CAMERA_VISIBLE_LAYERS & FRONT_VIEW) != 0u) {
+		ALBEDO = vec3(pack_depth(-VERTEX.z), float(SOFT));
+	} else if (!mirrored && -VERTEX.z > unpack_depth(texelFetch(u_front, ivec2(FRAGCOORD.xy), 0).rg) + 0.02) {
+		discard;
+	} else {
 	vec2 p = stone.xy;
 	float r = length(p), t = TIME * 0.14;
 	float turn = 5.4 * (1.0 - r) + t;
@@ -31,5 +38,6 @@ void fragment() {
 	vec3 color = mix(vec3(0.002, 0.004, 0.014), hue.rgb * (0.04 + light), open);
 	color += mix(hue.rgb, vec3(1.0), 0.55) * core * veil * 0.72;
 	color *= 1.0 - 0.66 * smoothstep(0.85, 1.0, r);
-	ALBEDO = stow(color, SOFT);
+	ALBEDO = color;
+	}
 }

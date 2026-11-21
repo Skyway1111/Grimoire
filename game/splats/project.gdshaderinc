@@ -30,10 +30,22 @@ vec3 octahedral(vec2 e) {
 	return normalize(v);
 }
 
-// The opaque pass has one RGBA16F target and no way to write alpha, so each pixel's surface normal rides in the low
-// four mantissa bits of its three color channels (under 2% of the color, which the resolve pass rounds away).
-// 12 bits: octahedral normal 6 + 5, and SOFT for pixels that take no contour (particles, water).
+// Which view is drawing: a marker bit in its camera's cull mask.
+const uint SHADOW_VIEW = 262144u, MIRROR_VIEW = 524288u, FRONT_VIEW = 1048576u, PAINT_VIEW = 2097152u;
+
+// The front view is the surface the eye meets first at each pixel, as data: its distance along the view axis in rg (0
+// where nothing stands) and in b a code: its normal (octahedral, 6 + 5 bits), or SOFT for what takes no contour
+// (particles, water).
 const uint SOFT = 2048u;
+
+// A depth in two half-float channels, exact to 1/4096.
+vec2 pack_depth(float depth) {
+	return vec2(floor(depth * 4.0) / 256.0, fract(depth * 4.0));
+}
+
+float unpack_depth(vec2 packed) {
+	return (floor(packed.r * 256.0 + 0.5) + packed.g) * 0.25;
+}
 
 uint normal_code(vec3 n) {
 	n /= abs(n.x) + abs(n.y) + abs(n.z);
@@ -44,17 +56,4 @@ uint normal_code(vec3 n) {
 
 vec3 code_normal(uint code) {
 	return octahedral(vec2(float(code & 63u) / 63.0, float((code >> 6u) & 31u) / 31.0) * 2.0 - 1.0);
-}
-
-vec3 stow(vec3 color, uint code) {
-	uvec3 bits = floatBitsToUint(clamp(color, vec3(1.0 / 1024.0), vec3(60000.0)));
-	return uintBitsToFloat((bits & uvec3(0xFFFE0000u)) | ((uvec3(code, code >> 4u, code >> 8u) & uvec3(15u)) << uvec3(13u)));
-}
-
-// A stowed pixel's code; color gets the pixel's color with the code rounded out of it.
-uint unstow(vec3 pixel, out vec3 color) {
-	uvec3 bits = floatBitsToUint(pixel);
-	color = uintBitsToFloat((bits & uvec3(0xFFFE0000u)) | uvec3(0x10000u));
-	uvec3 c = (bits >> uvec3(13u)) & uvec3(15u);
-	return c.x | (c.y << 4u) | (c.z << 8u);
 }
