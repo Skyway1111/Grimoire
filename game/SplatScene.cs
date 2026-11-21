@@ -26,38 +26,40 @@ public partial class SplatScene : Node3D
         return mesh;
     }
 
-    // Art grid rows for the whole window; each art pixel is a whole number of physical pixels.
-    const float ArtRows = 1000;
-    float pixelScale = 1;
+    /// Most rows the 3D view renders; a taller window is upscaled from this. --rows sets it.
+    public static float Rows = 2160;
 
-    /// Renders the scene at art resolution inside host and enlarges it with nearest filtering.
+    // Night exposure through AgX: only light sources pass the glow threshold, so bloom is the colored aura of a white-hot core.
+    static readonly Godot.Environment Night = new() {
+        BackgroundMode = Godot.Environment.BGMode.Color, BackgroundColor = new Color("010205"),
+        TonemapMode = Godot.Environment.ToneMapper.Agx, TonemapExposure = 1.25f, TonemapWhite = 6,
+        GlowEnabled = true, GlowIntensity = 0.55f, GlowStrength = 1.0f, GlowBloom = 0, GlowHdrThreshold = 1.15f, GlowHdrScale = 1.6f,
+        GlowHdrLuminanceCap = 24, GlowBlendMode = Godot.Environment.GlowBlendModeEnum.Additive
+    };
+
+    /// Renders the scene inside host at up to Rows rows.
     public static void Mount(Control host, SplatScene scene)
     {
-        var viewport = new SubViewport { OwnWorld3D = true };
-        viewport.AddChild(new WorldEnvironment { Environment = new Godot.Environment {
-            BackgroundMode = Godot.Environment.BGMode.Color, BackgroundColor = new Color("020306"),
-            GlowEnabled = true, GlowIntensity = 0.85f, GlowStrength = 1.05f, GlowBloom = 0.06f,
-            GlowHdrThreshold = 0.92f, GlowHdrScale = 1.5f,
-            GlowBlendMode = Godot.Environment.GlowBlendModeEnum.Additive
-        } });
+        var viewport = new SubViewport { OwnWorld3D = true, ScreenSpaceAA = Viewport.ScreenSpaceAAEnum.Smaa };
         viewport.AddChild(scene);
-        var holder = new SubViewportContainer { TextureFilter = CanvasItem.TextureFilterEnum.Nearest, MouseFilter = Control.MouseFilterEnum.Ignore };
+        var holder = new SubViewportContainer { TextureFilter = CanvasItem.TextureFilterEnum.Linear, MouseFilter = Control.MouseFilterEnum.Ignore };
         holder.AddChild(viewport);
         host.AddChild(holder);
         void Fit()
         {
             float screen = host.GetScreenTransform().Scale.Y;
-            float art = Mathf.Max(1, Mathf.Round(host.GetTree().Root.Size.Y / ArtRows));
-            var size = host.Size * screen / art;
+            float coarse = Mathf.Max(1, host.GetTree().Root.Size.Y / Rows);
+            var size = host.Size * screen / coarse;
             if (size.X < 1 || size.Y < 1) return;
             viewport.Size = new Vector2I(Mathf.CeilToInt(size.X), Mathf.CeilToInt(size.Y));
-            holder.Scale = Vector2.One * (scene.pixelScale = art / screen);
+            holder.Scale = Vector2.One * (scene.pixelScale = coarse / screen);
             scene.FrameCamera();
         }
         host.Resized += Fit;
         if (host.IsNodeReady()) Callable.From(Fit).CallDeferred();
         else host.Ready += Fit;
     }
+    float pixelScale = 1;
 
     readonly record struct Splat(Transform3D Transform, Color Color);
     readonly Dictionary<int, Node3D> walls = [];
@@ -78,20 +80,9 @@ public partial class SplatScene : Node3D
     float yaw, pitch, zoom, targetYaw, targetPitch, targetZoom, sideShift;
     int frame;
 
-    // The model drawn again as its own glowing rim.
-    static MultiMeshInstance3D Outline(MultiMeshInstance3D model, Color color)
-    {
-        var rim = Draw(model.Multimesh);
-        rim.SetInstanceShaderParameter("halo", 1.6f);
-        rim.SetInstanceShaderParameter("tint", color);
-        model.AddChild(rim);
-        return rim;
-    }
-    static readonly Color Hostile = new(1.7f, 0.22f, 0.20f), Iced = new(0.5f, 1.2f, 1.7f);
-
     sealed record Pedestal(Node3D Root, Socket Socket, MultiMeshInstance3D Focus, MultiMeshInstance3D? Infusion, MultiMeshInstance3D? Halo);
 
-    sealed record Actor(string Key, Node3D Root, MultiMeshInstance3D Model, MultiMeshInstance3D Rim, MultiMeshInstance3D Ice)
+    sealed record Actor(string Key, Node3D Root, MultiMeshInstance3D Model, MultiMeshInstance3D Ice)
     {
         public float Angle;
         public int Frame;
@@ -374,7 +365,7 @@ public partial class SplatScene : Node3D
 
     static Camera3D Camera(Node3D root, Vector3 at, Vector3 eye, float height, bool horizontal = false)
     {
-        var cam = new Camera3D { Projection = Camera3D.ProjectionType.Orthogonal, Size = height, Near = 0.05f, Far = 85, Current = true };
+        var cam = new Camera3D { Projection = Camera3D.ProjectionType.Orthogonal, Size = height, Near = 0.05f, Far = 85, Current = true, Environment = Night };
         if (horizontal) cam.KeepAspect = Camera3D.KeepAspectEnum.Width;
         // Fullscreen 3D pixel-art ink outline + contact AO post-process quad mounted directly to the camera.
         cam.AddChild(new MeshInstance3D {
@@ -857,15 +848,9 @@ public partial class SplatScene : Node3D
                 tower?.Root.QueueFree();
                 var root = new Node3D { Name = $"Pedestal_{t}", Position = Tile(t) };
                 stage.AddChild(root);
-                // Crest and its rim say the carrier; the plinth's rim and the lesser crest say the infusion.
-                var glow = Pal.Glow(socket.Carrier, 1.5f);
-                var plinth = Model("plinth");
-                root.AddChild(plinth);
-                Outline(plinth, socket.Hybrid ? Pal.Glow(socket.Infusion!.Value, 1.5f) : glow);
+                root.AddChild(Model("plinth"));
                 var focus = Focus(root, socket.Carrier, socket.Resonant ? 1.18f : 0.98f);
-                Outline(focus, glow);
                 var infusion = socket.Hybrid ? Focus(root, socket.Infusion!.Value, 0.52f) : null;
-                if (infusion != null) Outline(infusion, Pal.Glow(socket.Infusion!.Value, 1.5f));
                 MultiMeshInstance3D? halo = null;
                 if (socket.Resonant)
                 {
@@ -928,7 +913,7 @@ public partial class SplatScene : Node3D
         root.AddChild(model);
         root.AddChild(ice);
         stage.AddChild(root);
-        return new Actor(key, root, model, Outline(model, Hostile), ice);
+        return new Actor(key, root, model, ice);
     }
 
     void ReleaseActor(Actor actor)
@@ -987,9 +972,11 @@ public partial class SplatScene : Node3D
                 actor.Model.Rotation = new Vector3(0, actor.Angle, 0.10f * Mathf.Sin(stride));
                 float swing = Mathf.Sin(stride) * size;
                 var gait = new Vector3(Mathf.Sin(actor.Angle) * swing, swing, Mathf.Cos(actor.Angle) * swing);
-                if (actor.Gait != gait) { actor.Model.SetInstanceShaderParameter("gait", gait); actor.Rim.SetInstanceShaderParameter("gait", gait); actor.Gait = gait; }
+                if (actor.Gait != gait) { actor.Model.SetInstanceShaderParameter("gait", gait); actor.Gait = gait; }
                 actor.Model.Scale = Vector3.One * size;
                 shade.Ellipsoid(p + new Vector3(0.05f, 0.07f, 0.06f), new Vector3(0.16f, 0.004f, 0.14f) * size, new Color(0.16f, 0.17f, 0.30f, 0.9f));
+                // A thin hostile ring where it stands (icy when frozen) says whose side it is on without painting over the sculpture.
+                if (!e.Flying) ink.Ring(p + Vector3.Up * 0.075f, 0.21f * size, 0.007f, SplatLight.Ink(e.Frozen > 0 ? Ramp.Frost : Ramp.Blood, 0.62f), 14);
                 // True 3D sculpted ice crystal prison encasing Frozen enemies!
                 actor.Ice.Visible = e.Frozen > 0;
                 if (e.Frozen > 0)
@@ -1003,7 +990,6 @@ public partial class SplatScene : Node3D
                 if (actor.Tint != tint)
                 {
                     actor.Model.SetInstanceShaderParameter("tint", tint);
-                    actor.Rim.SetInstanceShaderParameter("tint", e.Frozen > 0 ? Iced : Hostile);
                     actor.Tint = tint;
                 }
             }

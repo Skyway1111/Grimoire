@@ -69,6 +69,16 @@ public partial class SplatLight : MultiMeshInstance3D
         Add(new Basis(x * width, delta * 0.54f, x.Cross(y) * width), (a + b) * 0.5f, c);
     }
 
+    /// Circle of n strokes lying on the ground, every dash-th drawn.
+    public void Ring(Vector3 p, float r, float width, Color c, int n = 48, int dash = 1, float turn = 0)
+    {
+        for (int i = 0; i < n; i += dash)
+        {
+            float a = turn + i * Mathf.Tau / n, b = a + Mathf.Tau / n;
+            Stroke(p + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * r, p + new Vector3(Mathf.Cos(b), 0, Mathf.Sin(b)) * r, width, c);
+        }
+    }
+
     public void Add(Basis b, Vector3 p, Color c)
     {
         if (count * 16 == buffer.Length) Array.Resize(ref buffer, buffer.Length * 2);

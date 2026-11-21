@@ -271,12 +271,7 @@ public partial class WorldView : SplatScene
         }
     }
 
-    // Dashed ink circle on the ground.
-    void Ring(Vector3 p, float r, float width, Color c, int n = 48, int dash = 1, float turn = 0)
-    {
-        for (int i = 0; i < n; i += dash)
-            ink.Stroke(p + Radial(turn + i * Mathf.Tau / n) * r, p + Radial(turn + (i + 1) * Mathf.Tau / n) * r, width, c);
-    }
+    void Ring(Vector3 p, float r, float width, Color c, int n = 48, int dash = 1, float turn = 0) => ink.Ring(p, r, width, c, n, dash, turn);
 
     // Sparks thrown up and out under gravity.
     void Burst(Vector3 p, Ramp ramp, float k, int seed, int n, float radius, float size = 0.016f)
@@ -313,6 +308,8 @@ public partial class WorldView : SplatScene
                 var c = SchoolLight(s.Carrier);
                 light.Ellipsoid(p + Up(0.105f), new Vector3(0.70f, 0.015f, 0.70f), c with { A = 0.07f });
                 light.Dot(p + Up(1.44f), 0.34f, c with { A = 0.08f });
+                // The ring the plinth stands in is the infusion's color (the carrier's when pure).
+                Ring(p + Up(0.115f), 0.47f, 0.011f, I(s.Infusion ?? s.Carrier, 0.74f), 40);
                 AddLight(p + Up(1.35f), 4.2f, c, s.Resonant ? 1.05f : 0.78f, 3.0f);
                 // Motes shed by the crest drift up and gutter out.
                 for (int i = 0; i < (s.Resonant ? 9 : 5); i++)

@@ -1,7 +1,8 @@
-// Orthographic 3D Gaussian covariance projection recovering exact depth on the ellipsoid's mean plane.
-// Returns view-space vertex position, surface normal, and projected screen extent for sub-pixel culling.
-// grow widens the splat's visible radius by that many view units on screen.
-vec3 project_splat(mat4 modelview, vec2 uv, float grow, out vec3 normal, out float extent) {
+// 3D Gaussian covariance projection with exact depth on the ellipsoid's silhouette plane.
+// Returns the view-space corner for kernel coordinate uv (in sigmas), the plane's normal, and the footprint's
+// mean radius in pixels. Each screen axis is widened to at least min_px (the EWA low-pass), so a splat thinner
+// than a pixel neither sparkles nor drops out as the camera moves.
+vec3 project_splat(mat4 modelview, mat4 projection, vec2 viewport, vec2 uv, float min_px, out vec3 normal, out float pixels) {
 	mat3 axes = mat3(modelview);
 	vec3 x = vec3(axes[0].x, axes[1].x, axes[2].x);
 	vec3 y = vec3(axes[0].y, axes[1].y, axes[2].y);
@@ -11,11 +12,18 @@ vec3 project_splat(mat4 modelview, vec2 uv, float grow, out vec3 normal, out flo
 	float yx = dot(y, u);
 	vec3 v = y - u * yx;
 	float yy = sqrt(max(dot(v, v), 1e-10));
-	extent = xx + yy;
 	vec3 major = vec3(xx, yx, dot(z, u));
 	vec3 minor = vec3(0.0, yy, dot(z, v) / yy);
 	normal = normalize(cross(major, minor));
-	major *= 1.0 + grow / (1.66 * length(major.xy));
-	minor *= 1.0 + grow / (1.66 * yy);
+	float px = 0.5 * abs(projection[1][1]) * viewport.y; // pixels per view unit
+	float s = min_px / px;
+	pixels = 0.5 * (xx + yy) * px;
+	major *= sqrt(1.0 + s * s / dot(major.xy, major.xy));
+	minor *= sqrt(1.0 + s * s / (yy * yy));
 	return modelview[3].xyz + major * uv.x + minor * uv.y;
+}
+
+// Interleaved gradient noise: a per-pixel threshold with no visible structure at native resolution.
+float ign(vec2 pixel) {
+	return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
 }

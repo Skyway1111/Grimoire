@@ -27,6 +27,11 @@ public partial class Main : Node
             SplatScene.CatalogPath = args[c + 1];
             args = args[..c].Concat(args[(c + 2)..]).ToArray();
         }
+        if (System.Array.IndexOf(args, "--rows") is int r and >= 0 && r + 1 < args.Length)
+        {
+            SplatScene.Rows = float.Parse(args[r + 1], System.Globalization.CultureInfo.InvariantCulture);
+            args = args[..r].Concat(args[(r + 2)..]).ToArray();
+        }
         if (System.Array.IndexOf(args, "--shot") is int s and >= 0 && s + 2 < args.Length)
         {
             (shot, shotAt) = (args[s + 1], float.Parse(args[s + 2], System.Globalization.CultureInfo.InvariantCulture));
