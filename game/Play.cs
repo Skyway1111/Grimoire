@@ -1581,6 +1581,7 @@ public partial class Play : Control
                 if (ticks > 0) lines.Add(($"{name} {Content.Sec(ticks)}", Pal.Of(s, 2)));
             if (e.Echo > 0) lines.Add(($"Echoed ×{e.Echo}", Pal.Of(School.Time, 2)));
             if (e.RedHot) lines.Add(("Red-Hot", new Color("ff8a3a")));
+            if (e.Braced) lines.Add(("Braced", Pal.Of(School.Force, 2)));
             if (e.Entomber != null) lines.Add(("Entombed", Pal.Of(School.Frost, 2)));
             if (e.Frozen > 0 && e.Cracks > 0) lines.Add(($"Cracked ×{e.Cracks} of {Content.BrittleHits}", Pal.Of(School.Frost, 2)));
             if (e.Martyr is { Dead: false } knot) lines.Add(($"Knotted to {knot.Def.Name}", Pal.Of(School.Link, 2)));

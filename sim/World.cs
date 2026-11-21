@@ -17,7 +17,8 @@ public sealed class Enemy
     public int Soaked, Burning, BurnDmg, BurnClock, Charged, Chill, ChillT, Frozen, Cracks, Stamp;
     public int Ironclad, Sunder, Blighted, BlightClock, Rot, Dilated, Echo, Bond, BondT, Lum, LumT, Ward, Grounded, MagStamp;
     public int Pinned, Stasis, Held, HeldRx, AnchorT, AnchorX, AnchorY, AnchorTo, Footprints, Life;
-    public bool RedHot, Dead, Septic, Spored;
+    public bool RedHot, Dead, Septic, Spored, Braced;
+    public long BracedUntil;
     /// Proxy: the foe this Effigy stands in for. Martyr: the foe a Martyr's Knot carries this one's overkill to.
     public Enemy? Proxy, Martyr;
     /// The towers that entombed, stilled, anchored or knotted it (their Mastery decides the aftermath).
@@ -394,12 +395,15 @@ public sealed class World
         {
             var (tx, ty) = Level.Center(e.To);
             int dx = tx - e.X, dy = ty - e.Y, d = Math.Abs(dx) + Math.Abs(dy);
-            if (d > step) { e.X += Math.Sign(dx) * step; e.Y += Math.Sign(dy) * step; return; }
+            if (d > step) { e.X += Math.Sign(dx) * step; e.Y += Math.Sign(dy) * step; break; }
             e.X = tx; e.Y = ty; step -= d;
             if (dist[e.To] == 0) { Leak(e); return; }
             e.To = next[e.To];
         }
+        if (e.Braced && Remaining(e) <= e.BracedUntil) e.Braced = false;
     }
+
+    void Brace(Enemy e, long from) { e.Braced = true; e.BracedUntil = Math.Max(0, from - BraceStride); }
 
     /// The reverse of Move: walk back toward the spawn along the tiles that flow into this one. Returns what could not be walked.
     int Back(Enemy e, int step)
@@ -461,16 +465,21 @@ public sealed class World
     /// Falling blows strike harder inside a Gravity Anchor.
     int Vertical(int dmg, int x, int y) => Towers.Any(t => t.Spell == Spell.GravityAnchor && In(t, x, y)) ? dmg * VerticalPct / 100 : dmg;
 
-    /// Shoves back down the road: Ironclad foes go the whole way (Magnetize), others by their weight. A foe that hits a
-    /// dead end or stands against a Stone Wall is Wall-Slammed.
+    /// Shoves back down the road: Ironclad foes go the whole way (Magnetize), others by their weight, scaled by Potency.
+    /// A foe that hits a dead end or stands against a Stone Wall is Wall-Slammed. Leaves the foe Braced until advancing 2 tiles.
     void Shove(Enemy e, int distance, int pot)
     {
-        if (e.Doll) return;
-        int d = e.Ironclad > 0 ? distance : distance / Mass(e);
+        if (e.Doll || e.Braced) return;
+        int tile = TileAt(e);
+        int d = (e.Ironclad > 0 ? distance : distance / Mass(e)) * pot / 100;
         if (e.Ironclad > 0 && e.MagStamp != -1 - Tick) { e.MagStamp = -1 - Tick; React(Reaction.Magnetize, e); }
+        long before = Remaining(e);
         // Ice and stasis hold a foe where it stands: it only slams if a wall is already at its back.
         int left = e.Frozen > 0 || e.Stasis > 0 ? 0 : Back(e, d);
-        if (Blocked(e, left)) Slam(e, pot);
+        bool slammed = Blocked(e, left);
+        if (slammed) Slam(e, pot);
+        if (Remaining(e) > before || slammed) Brace(e, before);
+        if (Remaining(e) > before && distance > GaleShove && Surf[tile] == Surface.Ice) Set(tile, Surface.Wet, Dur(WetTicks));
     }
 
     /// A shove ends against something: a Stone Wall beside the foe, or a dead end of the road (the spawn gate is open, not a wall).
@@ -818,7 +827,8 @@ public sealed class World
             Spell.VitriolVat => near.OrderByDescending(e => e.Armor).ThenBy(Remaining),
             Spell.MartyrsKnot => near.Where(e => e.Martyr == null).OrderBy(e => e.Hp).ThenBy(Remaining),
             Spell.QuarryEffigy => near.OrderByDescending(e => e.Hp).ThenBy(Remaining),
-            Spell.OrbitalSling => near.OrderBy(e => e.Ironclad > 0 ? 0 : e.Def.Mass).ThenBy(Remaining),
+            Spell.OrbitalSling => near.OrderBy(e => e.Braced ? 1 : 0).ThenBy(e => e.Ironclad > 0 ? 0 : e.Def.Mass).ThenBy(Remaining),
+            Spell.ChainHarpoon => near.OrderBy(e => e.Braced ? 1 : 0).ThenBy(Remaining),
             _ => near.OrderBy(Remaining),
         };
         return order.ThenBy(e => e.Id).Take(t.Def.Aimed ? t.Targets : 1).ToList();
@@ -1469,10 +1479,10 @@ public sealed class World
                 break;
             case Spell.TideBasin:
                 foreach (int s in hitTiles) TideTile(s);
-                foreach (var e in hitBodies) if (!e.Dead) { TideBody(e); if (m) Wash(e); }
+                foreach (var e in hitBodies) if (!e.Dead) { TideBody(e); if (m) Wash(e, pot); }
                 break;
             case Spell.SluiceGate:
-                foreach (var e in hitBodies) if (!e.Dead && !e.Flying && Surf[TileAt(e)] is Surface.Wet or Surface.Ice) Wash(e);
+                foreach (var e in hitBodies) if (!e.Dead && !e.Flying && Surf[TileAt(e)] is Surface.Wet or Surface.Ice) Wash(e, pot);
                 // The surge carries the water and Mire under the foes one tile on toward the gate.
                 for (int i = hitTiles.Count - 2; i >= 0; i--)
                 {
@@ -1557,7 +1567,12 @@ public sealed class World
                     var e = hitBodies[i];
                     IronBody(e, dmg, false);
                     if (e.Dead || t.Spot < 0) continue;
-                    Drag(e, Remaining(t.Spot), 6 * Tile);
+                    long before = Remaining(e), target = Remaining(t.Spot);
+                    if (target <= before || !e.Braced)
+                    {
+                        Drag(e, target, 6 * Tile);
+                        if (Remaining(e) > before) Brace(e, before);
+                    }
                     if (m && i == 0) { e.Pinned = PinTicks; if (e.Def.Flying) e.Grounded = Math.Max(e.Grounded, PinTicks); }
                 }
                 break;
@@ -1692,7 +1707,7 @@ public sealed class World
                     if (e.Burning > 0) { int h = e.BurnDmg; e.Burning = 0; e.BurnDmg = 0; Damage(e, 2 * BackdraftPerHeat * h * pot / 100, School.Flame, null, true); }
                 break;
             case Spell.TideBasin: foreach (int s in hitTiles) TideTile(s); break;
-            case Spell.SluiceGate: foreach (var e in hitBodies) if (!e.Dead && !e.Flying && Surf[TileAt(e)] is Surface.Wet or Surface.Ice) Wash(e); break;
+            case Spell.SluiceGate: foreach (var e in hitBodies) if (!e.Dead && !e.Flying && Surf[TileAt(e)] is Surface.Wet or Surface.Ice) Wash(e, pot); break;
             case Spell.MonsoonSpire: foreach (var e in hitBodies) if (!e.Dead && e.Flying) TideBody(e); break;
             case Spell.DewBell or Spell.BallLightning: foreach (var e in hitBodies) Pop(e); break;
             case Spell.MaelstromSiphon:
@@ -1729,7 +1744,13 @@ public sealed class World
             case Spell.AbsoluteZero: foreach (var e in hitBodies) if (!e.Dead && e.Chill > 0 && e.Frozen == 0) { e.Chill = 0; Freeze(e, FreezeTicks); } break;
             case Spell.CrucibleSpike: foreach (int s in hitTiles) Spike[s] = Math.Max(Spike[s], Dur(SpikeTicks) / 2); break;
             case Spell.CaltropForge: foreach (int s in hitTiles) Caltrop[s] = Math.Max(Caltrop[s], Dur(CaltropTicks)); break;
-            case Spell.ChainHarpoon: if (t.Spot >= 0) foreach (var e in hitBodies) Drag(e, Remaining(t.Spot), Tile); break;
+            case Spell.ChainHarpoon:
+                if (t.Spot >= 0) foreach (var e in hitBodies)
+                {
+                    long before = Remaining(e), target = Remaining(t.Spot);
+                    if (target <= before || !e.Braced) { Drag(e, target, Tile * pot / 100); if (Remaining(e) > before) Brace(e, before); }
+                }
+                break;
             case Spell.GuillotinePendulum: foreach (var e in hitBodies.ToList()) if (!e.Dead && e.Frozen > 0) Shatter(e, Math.Max(dmg, 10)); break;
             case Spell.AnvilBell:
                 foreach (var e in hitBodies.Where(e => e.Ironclad > 0).ToList())
@@ -1829,12 +1850,22 @@ public sealed class World
         else e.Soaked = SoakTicks;
     }
 
-    /// Deluge and Sluice Gate: a wash a tile back, three across Ice, less for the Heavy.
-    void Wash(Enemy e)
+    /// Deluge and Sluice Gate: a wash a tile back, three across Ice, less for the Heavy, scaled by Potency.
+    /// Sliding across Ice cracks it back to Wet, and the washed foe becomes Braced until advancing 2 tiles.
+    void Wash(Enemy e, int pot)
     {
-        if (e.Doll || e.Frozen > 0 || e.Stasis > 0) return;
-        int n = (Surf[TileAt(e)] == Surface.Ice ? 3 : 1) * Tile / Mass(e);
-        if (n > 0) Back(e, n);
+        if (e.Doll || e.Frozen > 0 || e.Stasis > 0 || e.Braced) return;
+        int tile = TileAt(e);
+        bool ice = Surf[tile] == Surface.Ice;
+        int n = (ice ? 3 : 1) * Tile * pot / 100 / Mass(e);
+        if (n <= 0) return;
+        long before = Remaining(e);
+        Back(e, n);
+        if (Remaining(e) > before)
+        {
+            Brace(e, before);
+            if (ice && Surf[tile] == Surface.Ice) Set(tile, Surface.Wet, Dur(WetTicks));
+        }
     }
 
     void FlameTile(int t, bool wildfire, int pot)
@@ -1970,13 +2001,14 @@ public sealed class World
     void Sling(Enemy e, int distance, int dmg, int pot, bool ricochet)
     {
         if (e.Dead || e.Doll || e.Frozen > 0 || e.Stasis > 0) return;
-        long before = Remaining(e);
-        var (sx, sy) = (e.X, e.Y);
-        int want = e.Ironclad > 0 ? distance : distance / Mass(e), left = Back(e, want);
-        long after = Remaining(e);
-        Fx.Add(new(FxKind.Cast, sx, sy, e.X, e.Y, (int)Spell.OrbitalSling));
         if (e.Def.Flying) e.Grounded = GroundTicks;
         Damage(e, dmg, School.Force);
+        if (e.Dead || e.Braced) return;
+        long before = Remaining(e);
+        var (sx, sy) = (e.X, e.Y);
+        int want = (e.Ironclad > 0 ? distance : distance / Mass(e)) * pot / 100, left = Back(e, want);
+        long after = Remaining(e);
+        Fx.Add(new(FxKind.Cast, sx, sy, e.X, e.Y, (int)Spell.OrbitalSling));
         foreach (var o in Enemies.ToList())
         {
             if (o == e || o.Dead || o.Doll || o.Flying) continue;
@@ -1985,11 +2017,13 @@ public sealed class World
             if (o.Frozen > 0) Shatter(o, SlingHit * pot / 100);
             else Damage(o, SlingHit * pot / 100, School.Force);
         }
-        if (Blocked(e, left))
+        bool slammed = Blocked(e, left);
+        if (slammed)
         {
             Slam(e, pot);
             if (ricochet && !e.Dead) { Move(e, Tile / 2); Slam(e, pot); }
         }
+        if (after > before || slammed) Brace(e, before);
     }
 
     /// Gale Bellows blows the clouds in its cone on down the lane, away from the tower.

@@ -45,7 +45,7 @@ public static class Content
     public const int SteamSlowPct = 30, LobTicks = 10, ConeCosSqPct = 60, LineWidth = 350;
     public const int SunderPerHit = 2, IroncladTicks = 120, ShatterPct = 300, ShrapnelReach = 1200;
     public const int MireTicks = 200, MireSlowPct = 35, BlightTicks = 80, BlightEvery = 10, BlightCorrode = 2, DetonateDamage = 18, DetonateReach = 1300;
-    public const int WellPull = 100, WellRadius = 1500, WellLifePct = 60, ImpactPer = 4, ImpactMax = 5, ImpactReach = 800, GroundTicks = 60, Fling = 600;
+    public const int WellPull = 100, WellRadius = 1500, WellLifePct = 60, ImpactPer = 4, ImpactMax = 5, ImpactReach = 800, GroundTicks = 60, Fling = 600, BraceStride = 2 * Tile;
     public const int BondTicks = 100, BondReach = 2000, BondLinks = 3;
     public const int SigilTicks = 16, SigilRadius = 1500, DilateTicks = 60, DilateSlowPct = 50, EchoTicks = 30;
     public const int LumMax = 16, LumTicks = 30, LumRampPct = 200, RefractReach = 2500, ScatterReach = 1500, LanceWidth = 450;
@@ -336,6 +336,7 @@ public static class Content
         ("Mire", School.Blight, $"Ground · {Sec(MireTicks)}", $"Slows by {MireSlowPct}% and applies Blighted to grounded foes. Explodes with fire."),
         ("Blighted", School.Blight, $"Status · {Sec(BlightTicks)}", $"1 Armor-piercing damage every {Sec(BlightEvery)} and -{BlightCorrode} Armor while active."),
         ("Grounded", School.Force, $"Status · {Sec(GroundTicks)}", "Pulls a Flying foe down so ground effects hit it."),
+        ("Braced", School.Force, "Status · until advancing 2 tiles", "Dug in after knockback. Cannot be pushed or pulled backward again until it advances 2 tiles past where it was pushed from."),
         ("Bound", School.Link, $"Status · {Sec(BondTicks)}", "Any Direct spell hitting one Bound foe hits every foe linked to it."),
         ("Dilated", School.Time, $"Status · {Sec(DilateTicks)}", "Moves at half speed, and all other statuses count down at half speed (lasting 2× longer)."),
         ("Echoed", School.Time, "Status · until triggered", $"The next reaction damaging this foe strikes a second time {Sec(EchoTicks)} later."),

@@ -43,9 +43,9 @@ Infinite loops, recursive triggers, and permanent CC stalls are prevented **stru
    - `Frozen` ice has physical structural integrity: **3 direct hits (or 1 heavy/Iron hit) shatter the ice early**, ending `Frozen` in a **+50% Brittle Crack** (or 300% `Shatter` for `Iron`).
    - Eliminates infinite freeze-lock without immunity bars while creating real tactical tension: freeze away from rapid-fire towers to stall, or hold a `Trigger` Iron shot so the *first* hit gets full `Shatter`.
 
-4. **Single-Slot Anchors & Center-Bound Pulls**
+4. **Single-Slot Anchors, Center-Bound Pulls & Braced Footing**
    - **Temporal Anchors (`Rewind Pendulum`):** Like `Bond`, each enemy has strictly **one Anchor slot**. A second Rewind tagging an anchored enemy **overwrites the anchor with the newer position**, making Rewind-spam self-defeating instead of an infinite juggle.
-   - **Bounded Pulls & Consuming Washes:** Pulls (`Singularity Well`, `Chain Harpoon`) drag strictly toward the caster/well center (never backward past it). Washes (`Sluice Gate`) slide enemies only across `Wet`/`Ice` tiles and **sweep that water downstream as they pass**, preventing static repeat-wash stalls.
+   - **Bounded Pulls, Braced Footing & Consuming Slides:** Grouping pulls (`Singularity Well`) drag strictly toward their center (never backward past it). Any backward knockback (`Wash`, `Gale Bellows`, `Orbital Sling`, backward `Chain Harpoon`) leaves the enemy **`Braced`** until it advances **2 tiles past** the point it was pushed from (monotonically guaranteeing progress—no infinite pushback loops even when stacking knockback with `Freeze` or `Rapid`). Sliding across `Ice` cracks that `Ice` tile back to `Wet`, and knockback scales with `Potency` (`Rapid` cannot double knockback/sec).
 
 5. **Conservation of Fuel & Single-Pass Tick Order**
    - Heavy payoffs consume their setup state (`Backdraft` snuffs `Burning`/`Ember`, `Maelstrom` dries `Wet`, `Flash Freeze` converts `Wet` → dry `Ice`, `Absolute Zero` converts `Steam` → blizzard), enforcing an oscillating *Opus Magnum* cycle (`Setup → Transform → Consume → Re-Setup`).
