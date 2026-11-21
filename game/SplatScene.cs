@@ -839,6 +839,9 @@ public partial class SplatScene : Node3D
         char At(int x, int y) => x >= 0 && y >= 0 && x < lv.W && y < lv.H ? terrain[y * lv.W + x] : 'w';
         bool Road(int x, int y) => At(x, y) is '.' or '~' or 'S' or 'G';
         Vector3? Lane(int x, int y) => Road(x + 1, y) ? Vector3.Right : Road(x - 1, y) ? Vector3.Left : Road(x, y + 1) ? Vector3.Back : Road(x, y - 1) ? Vector3.Forward : null;
+        // Where the far bank has room, a hall of the old precinct stands on it: the abbey's arch, or the war standard.
+        int[] halls = lv.H >= 11 && lv.W >= 19
+            ? new[] { 3, 7, lv.W - 6 }.Where(x => !Enumerable.Range(x - 1, 3).Any(i => Enumerable.Range(0, 2).Any(y => Road(i, y) || At(i, y) == 'o'))).ToArray() : [];
         // Ground away from the lanes stands in terraces, climbing toward the back of the island.
         var rise = new int[lv.W * lv.H];
         int Rise(int x, int y) => x >= 0 && y >= 0 && x < lv.W && y < lv.H ? rise[y * lv.W + x] : 0;
@@ -944,7 +947,8 @@ public partial class SplatScene : Node3D
                             for (int j = -2; j <= 2; j++)
                                 for (int i = -2; i <= 2; i++)
                                     if (i * i + j * j <= 5 && (Road(x + i, y + j) || At(x + i, y + j) == 'o')) nearLane = true;
-                            if (Enumerable.Range(0, 9).Any(n => At(x + n % 3 - 1, y + n / 3 - 1) == 'H')) break;
+                            // No tree grows into masonry.
+                            if (Beside("RIH") || y <= 1 && halls.Any(h => Math.Abs(h - x) <= 1)) break;
                             var offset = new Vector3((Roll() - 0.5f) * 0.57f, -0.10f, (Roll() - 0.5f) * 0.52f);
                             float treeSize = nearLane ? 0.32f + Roll() * 0.30f : 0.70f + Roll() * 0.43f;
                             string species = nearLane && variant < 3 ? "cypress" : variant == 4 && Roll() < 0.6f ? "vesper" : variant == 3 && Roll() < 0.4f ? "emberleaf" : variant < 3 ? "alder" : "spiretree";
@@ -970,10 +974,8 @@ public partial class SplatScene : Node3D
                         break;
                 }
             }
-        if (lv.H >= 11 && lv.W >= 19)
-            foreach (int x in new[] { 3, 7, lv.W - 6 })
-                if (!Enumerable.Range(x - 1, 3).Any(i => Enumerable.Range(0, 2).Any(y => Road(i, y) || At(i, y) == 'o')))
-                    Stamp(Chunk(x, 1), x == 7 ? "standard" : "abbey", Center(x, 1) + Vector3.Up * (step * Rise(x, 1) - 0.07f), x == 7 ? 1.15f : 0.82f, 0, 0.87f);
+        foreach (int x in halls)
+            Stamp(Chunk(x, 1), x == 7 ? "standard" : "abbey", Center(x, 1) + Vector3.Up * (step * Rise(x, 1) - 0.07f), x == 7 ? 1.15f : 0.82f, 0, 0.87f);
         // Beyond the banks: a broken aqueduct along the far side, drowned gateways framing the near corners, lone piers.
         // Each level seats them its own way.
         int seat = string.Concat(lv.Rows).Aggregate(17, (a, c) => unchecked(a * 31 + c)) & 0xffff, bays = 3 + seat % 2;
@@ -1138,7 +1140,7 @@ public partial class SplatScene : Node3D
             float a = i * 2.399f + titleClock * 0.35f;
             float r = 0.9f + 2.8f * Noise.H01(i, 3, 7);
             var p = new Vector3(Mathf.Cos(a) * r, 0.15f + k * 4.4f, Mathf.Sin(a) * r - 0.6f);
-            ink.Dot(p, 0.014f + 0.008f * (i % 2), SplatLight.Ink(i % 3 == 0 ? Ramp.Astral : Ramp.Tide, 0.45f + 0.5f * Mathf.Sin(k * Mathf.Pi), 2));
+            ink.Dot(p, 0.008f + 0.004f * (i % 2), SplatLight.Ink(i % 3 == 0 ? Ramp.Astral : Ramp.Tide, 0.45f + 0.5f * Mathf.Sin(k * Mathf.Pi), 2));
         }
         Motes(new Aabb(new Vector3(-5, 0, -4), new Vector3(10, 5, 6)), titleClock, 160);
         DrawPortals(titleClock);
@@ -1155,7 +1157,7 @@ public partial class SplatScene : Node3D
             float k = Mathf.PosMod(time * (0.012f + 0.02f * Noise.H01(i, 5, 1)) + Noise.H01(i, 7, 2), 1), a = i * 2.4f + time * 0.17f;
             var p = region.Position + region.Size * new Vector3(Noise.H01(i, 1, 3), 1 - k, Noise.H01(i, 2, 4))
                 + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a * 1.3f)) * 0.3f - Moon * (k * 1.5f);
-            ink.Dot(p, 0.010f + 0.006f * Noise.H01(i, 3, 5), SplatLight.Mote(0.55f + 0.4f * Mathf.Sin(a * 3), 2 * Mathf.Sin(k * Mathf.Pi)));
+            ink.Dot(p, 0.006f + 0.004f * Noise.H01(i, 3, 5), SplatLight.Mote(0.55f + 0.4f * Mathf.Sin(a * 3), 2 * Mathf.Sin(k * Mathf.Pi)));
         }
     }
 

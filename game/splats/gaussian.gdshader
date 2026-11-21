@@ -40,7 +40,7 @@ const int SOLID = 0, FOLIAGE = 1, LOOSE = 2, GLOW = 3, FX = 4, SMOKE = 5, FLAT =
 const uint SHADOW_VIEW = 262144u, MIRROR_VIEW = 524288u;
 const vec3 MOONLIGHT = vec3(0.62, 0.78, 1.0);
 const float EDGE = 3.0; // kernel radius squared where a splat ends
-const float SINK = 0.4; // how far a splat sinks toward its rim, in its own radii per kernel radius squared
+const float SINK = 0.4; // how far a splat sinks toward its rim, in its footprint's lesser radius per kernel radius squared
 // The three tones a surface is drawn in, as places on its ramp; where it passes from shade to mid and from mid to
 // light, and how wide each passage is drawn. Night's own light reaches mid; light is what the moon and magic add.
 const vec3 TONES = vec3(0.2, 0.45, 0.78);
@@ -123,8 +123,8 @@ void vertex() {
 	// A strand or a leaf has no inside: it shows whichever side the eye is on.
 	if (kind == LOOSE && facing < 0.0) { n = -n; facing = -facing; }
 
-	float pixels;
-	vec3 vpos = project_splat(MODELVIEW_MATRIX, PROJECTION_MATRIX, VIEWPORT_SIZE, kernel, 0.62, pixels);
+	float pixels, narrow;
+	vec3 vpos = project_splat(MODELVIEW_MATRIX, PROJECTION_MATRIX, VIEWPORT_SIZE, kernel, 0.62, pixels, narrow);
 	vec4 clip = PROJECTION_MATRIX * vec4(MODELVIEW_MATRIX[3].xyz, 1.0);
 	surface_pos = (INV_VIEW_MATRIX * vec4(vpos, 1.0)).xyz;
 	height = surface_pos.y;
@@ -140,7 +140,7 @@ void vertex() {
 	glaze_amount = 0.0;
 	leaf_uv = vec2(0.0);
 	float radius = max(sqrt(0.5 * (dot(model[0], model[0]) + dot(model[1], model[1]) + dot(model[2], model[2]))), 1e-5);
-	soft = vec3(1.0, 0.0, SINK * radius);
+	soft = vec3(1.0, 0.0, SINK * narrow);
 	code = kind >= GLOW ? SOFT : 0u;
 	// Sculptures are closed, so a splat facing away is hidden behind one that faces us. The moon's view keeps exactly
 	// those, which is what lets a lit face never shadow itself.

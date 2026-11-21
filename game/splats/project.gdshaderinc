@@ -1,6 +1,7 @@
 // Project covariance through the perspective divide, then convolve with a pixel before factoring.
 // Depth is the conditional mean on this footprint, including the low-pass at grazing angles.
-vec3 project_splat(mat4 modelview, mat4 projection, vec2 viewport, vec2 uv, float min_px, out float pixels) {
+// `pixels` is the splat's size on screen, `narrow` the lesser radius of its footprint in view units.
+vec3 project_splat(mat4 modelview, mat4 projection, vec2 viewport, vec2 uv, float min_px, out float pixels, out float narrow) {
 	vec3 center = modelview[3].xyz;
 	bool perspective = projection[3][3] == 0.0;
 	float depth = max(-center.z, 1e-3);
@@ -14,6 +15,8 @@ vec3 project_splat(mat4 modelview, mat4 projection, vec2 viewport, vec2 uv, floa
 	float ax = sqrt(max(xx + sigma * sigma, 1e-12)), ay = dot(x, y) / ax;
 	float by = sqrt(max(yy + sigma * sigma - ay * ay, 1e-12));
 	float az = dot(x, z) / ax, bz = (dot(y, z) - ay * az) / by;
+	float trace = ax * ax + ay * ay + by * by;
+	narrow = sqrt(max(0.5 * (trace - sqrt(max(trace * trace - 4.0 * ax * ax * by * by, 0.0))), 0.0));
 	float dz = dot(uv, vec2(az, bz));
 	return center + vec3(vec2(ax * uv.x, ay * uv.x + by * uv.y) + slope * dz, dz);
 }

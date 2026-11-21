@@ -13,8 +13,8 @@ varying flat vec2 span; // the glow's center and extent along the view axis
 void vertex() {
 	// The proxy triangle has inradius 0.5, so the kernel covers radius 2.45 of the Gaussian.
 	kernel = VERTEX.xy * 4.9;
-	float pixels;
-	VERTEX = project_splat(MODELVIEW_MATRIX, PROJECTION_MATRIX, VIEWPORT_SIZE, kernel, 0.0, pixels);
+	float pixels, narrow;
+	VERTEX = project_splat(MODELVIEW_MATRIX, PROJECTION_MATRIX, VIEWPORT_SIZE, kernel, 0.0, pixels, narrow);
 	span = vec2(-MODELVIEW_MATRIX[3].z, length(transpose(mat3(MODELVIEW_MATRIX))[2]));
 	light = COLOR;
 }

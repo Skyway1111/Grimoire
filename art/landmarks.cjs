@@ -281,16 +281,14 @@ bake('abbey', 0.051, s => {
   s.ball([0.62, sy + 1.9, z + 0.1], 0.2, scar, { neg: true, bump: [0.03, 12] });
   s.lathe([0, peak, z], 0.34, t => 0.075 * (1 - t) + 0.012, bare, { res: s.res * 0.7 });
   for (const k of [-1, 1]) sunburst(s, [0, peak + 0.4, z], 0.2, { ...gilt, b: 0.2 }, { U: [k, 0, 0], n: 8 });
-  // Rose of the sun: a foiled ring slung in the arch head on stone bars, the eye at its heart
+  // Rose of the sun: a stone ring braced in the arch head by five bars, the eyed sun filling it
   const rc = [0, sy + 0.92, z], rr = 0.37, tr = { ...bare, b: 0.08 };
-  s.torus(rc, rr, 0.045, tr, { ax: upright, res: s.res * 0.7 });
-  for (let i = 0; i < 6; i++) {
-    const a = i * TAU / 6 + TAU / 12, c = [Math.cos(a), Math.sin(a)];
-    s.torus([c[0] * rr * 0.64, rc[1] + c[1] * rr * 0.64, z], rr * 0.26, 0.02, tr, { ax: upright, res: s.res * 0.6 });
-    if (i < 3 || i === 5) s.tube([[c[0] * rr, rc[1] + c[1] * rr, z], [c[0] * (rr + 0.34), rc[1] + c[1] * (rr + 0.34), z]], 0.04, 0.04, tr, { res: s.res * 0.7 });
-  }
-  s.ball([0.3, rc[1] - 0.3, z], 0.17, scar, { neg: true });
-  for (const k of [-1, 1]) sunburst(s, [0, rc[1], z + k * 0.02], 0.15, { ...gilt, b: 0.2 }, { U: [k, 0, 0], n: 8, eye: { ...rune, v: 0.7 } });
+  s.torus(rc, rr, 0.05, tr, { ax: upright, res: s.res * 0.7 });
+  [0.8, 0.58, 0.62, 0.58, 0.8].forEach((reach, i) => {
+    const c = [Math.cos(i * TAU / 8), Math.sin(i * TAU / 8)];
+    s.tube([[c[0] * rr, rc[1] + c[1] * rr, z], [c[0] * reach, rc[1] + c[1] * reach, z]], 0.045, 0.045, tr, { res: s.res * 0.7 });
+  });
+  for (const k of [-1, 1]) sunburst(s, [0, rc[1], z + k * 0.02], 0.27, { ...gilt, b: 0.2 }, { U: [k, 0, 0], n: 8, eye: { ...rune, v: 0.7 } });
   // Overgrowth
   cushion(s, [-px - 0.36, 1.66, z], [0.2, 0.05, 0.2]);
   cushion(s, [-0.7, sy + 1.6, z], [0.3, 0.05, 0.14]);

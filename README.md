@@ -39,26 +39,28 @@ godot --path game -- --autoplay 1-1 "key:G;tap:882,194;at:300,330"       # also 
 
 ## Splat art
 
-Terrain, sculptures, and actors use depth-writing Gaussian splats. The water and recessed portal irises use 3D meshes. The main view renders up to 2160 rows through AgX.
+Terrain, sculptures, and actors are Gaussian splats: samples of a sculpted surface, drawn as discs in one opaque pass. A splat sinks away from the eye toward its rim, so each pixel shows the splat whose center lies nearest it. The water and recessed portal irises are 3D meshes.
 
-`art/bake.cjs` stores each splat's ramp, sky light, openness, octahedral normal, and curvature in the INK4 catalog. The loader also reads INK3. `gaussian.gdshader` uses curvature to vary the normal across a splat. The moon, lanterns, and up to 16 spell lights illuminate each material according to its `FINISH`. A tile texture applies water, rime, scorch, and mire directly to the flagstones.
+The look is pixels and ink. The 3D view is drawn in about 430 rows, each pixel a whole number of screen pixels, through AgX. A surface takes three tones of its material's ramp, hatched where it passes from shade to mid and stippled from mid to light. `ink_post.gdshader` reads normals from the low bits of the color buffer to ink each form's outline, and adds mist, light scattering, shafts, and heat shimmer. Stone, soil, and leaf share one cold ramp family. Warm and saturated color belongs to flame and magic.
 
-The mirror camera sits below the water and draws the above-water scene for `water.gdshader`. The moon camera tracks moving shadows. The CPU casts static moon shadows once per map. `ink_post.gdshader` reads normals from the low bits of the color buffer for contours and adds mist, light scattering, shafts, heat shimmer, and depth of field.
+`art/bake.cjs` stores each splat's ramp, sky light, openness, octahedral normal, curvature, and light slope in the INK5 catalog. The moon, lanterns, and up to 16 spell lights illuminate each material according to its `FINISH`. A tile texture applies water, rime, scorch, and mire directly to the flagstones.
 
-The battlefield culls terrain in 4×4-tile chunks. The wide view merges nearby splats with matching materials and similar normals. Paving and emissive details keep their original samples. Zooming in restores the full sculptures.
+The mirror camera sits below the water and draws the above-water scene for `water.gdshader`. The moon camera tracks moving shadows. The CPU casts static moon shadows once per map.
+
+Detail follows pixel size. The terrain (in 4×4-tile chunks) and every model keep three merged levels beside the full sculpture, and the zoom picks one for the whole view.
 
 `SplatLight` batches moving particles each frame. The `ink` batch draws unlit and scene-lit splats, `light` adds glow, and `shade` multiplies shadows. Effect ramps live in `SplatLight.Ramps`.
 
-Sculptures live in `art/`: `terrain`, `flora`, `landmarks`, `towers`, and `actors`, with shared ramps and the baker in `bake.cjs`. The game reads `game/splats/catalog.splat` at startup, so a re-bake needs no C# build. Exports must include `*.splat` as a non-resource file.
+Sculptures live in `art/`: `terrain`, `flora`, `landmarks`, `towers`, and `actors`, with shared ramps and the baker in `bake.cjs`. A tube thinner than its sampling is baked as a stroke of long splats. The game reads `game/splats/catalog.splat` at startup, so a re-bake needs no C# build. Exports must include `*.splat` as a non-resource file.
 
 ```sh
 git clone https://github.com/siliconjungle/shapeshift-labs-ink-studio.git .ink-studio
 git -C .ink-studio checkout 433ab1d37723291fea531e1feccda6d7b56b736a
-node art/bake.cjs                                      # INK_OUT=<file> writes elsewhere
+node art/bake.cjs                                      # INK_OUT=<file> writes elsewhere; INK_ONLY=gate,road bakes names with those prefixes
 godot --path game -- --gallery hollow,king 0.3 0.35    # keys in a row under game light; yaw, pitch[, span]
 godot --path game -- --catalog <file> ...              # play with another catalog
 godot --path game -- ... --shot out.png 5              # any mode: save the window after 5 s, print frame and GPU time
-godot --path game -- ... --rows 1440 --fov 0           # any mode: render rows (default 2160); lens in degrees (default 24, 0 = orthographic)
+godot --path game -- ... --rows 300 --fov 0            # any mode: rows of pixels (default 430); lens in degrees (default 24, 0 = orthographic)
 godot --path game -- ... --debug 1                     # any mode: 1 surface normals, 2 the air alone
 ```
 

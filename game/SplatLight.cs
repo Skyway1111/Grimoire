@@ -83,6 +83,12 @@ public partial class SplatLight : MultiMeshInstance3D
         Add(new Basis(x * width, delta * 0.54f, x.Cross(y) * width), (a + b) * 0.5f, c);
     }
 
+    /// A straight line from a to b, in pieces: one Stroke is an ellipse that runs well past both its ends.
+    public void Line(Vector3 a, Vector3 b, float width, Color c, int pieces = 10)
+    {
+        for (int i = 0; i < pieces; i++) Stroke(a.Lerp(b, i / (float)pieces), a.Lerp(b, (i + 1f) / pieces), width, c);
+    }
+
     /// Circle of n strokes lying on the ground, every dash-th drawn.
     public void Ring(Vector3 p, float r, float width, Color c, int n = 48, int dash = 1, float turn = 0)
     {

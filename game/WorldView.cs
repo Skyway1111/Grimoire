@@ -400,6 +400,7 @@ public partial class WorldView : SplatScene
                     I(goal ? Ramp.Astral : Ramp.Rift, 0.9f - 0.4f * k, 2 * Mathf.Sin(k * Mathf.Pi)));
             }
         }
+        Wheel(board);
         Motes(new Aabb(new Vector3(-1, 0.1f, -1), new Vector3(level.W + 2, 3.2f, level.H + 2)), clock, 110);
         // Fireflies over the marsh.
         for (int i = 0; i < 28; i++)
@@ -409,6 +410,36 @@ public partial class WorldView : SplatScene
             if (blink > 0.05f)
                 ink.Dot(p + new Vector3(Mathf.Cos(a) * 0.32f, Mathf.Sin(a * 1.5f) * 0.15f, Mathf.Sin(a) * 0.28f), 0.012f,
                     I(i % 4 == 0 ? Ramp.Astral : Ramp.Tide, 0.6f + 0.39f * blink, 2 * blink));
+        }
+    }
+
+    // The Vale's builders bound its magic in a great wheel laid on the water: a rim graduated like an instrument's limb,
+    // a seat on it for each school, and chords from seat to seat that pass beneath the island. A seat wakes while its
+    // school stands on the board.
+    void Wheel(Board board)
+    {
+        var center = new Vector3(level.W * 0.5f, -0.455f, level.H * 0.5f);
+        Vector3 radii = new(level.W * 0.5f + 2.2f, 0, level.H * 0.5f + 2.9f);
+        Vector3 At(float a, float k = 1) => center + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * radii * k;
+        var dim = I(Ramp.Soul, 0.42f);
+        for (int i = 0; i < 180; i++)
+        {
+            float a = i * Mathf.Tau / 180, b = a + Mathf.Tau / 180, turn = clock * 0.008f;
+            ink.Stroke(At(a), At(b), 0.014f, I(Ramp.Soul, 0.56f));
+            ink.Stroke(At(a + turn, i % 18 == 0 ? 0.90f : i % 6 == 0 ? 0.935f : 0.962f), At(a + turn, 0.99f), 0.009f, dim);
+        }
+        for (int k = 0; k < 10; k++)
+        {
+            var school = (School)k;
+            float a = k * Mathf.Tau / 10 - Mathf.Tau / 4;
+            bool awake = board.Pedestals.Values.Any(s => s.Carrier == school || s.Infusion == school);
+            float glow = awake ? 0.82f + 0.12f * Mathf.Sin(clock * 2.1f + k) : 0.42f;
+            Vector3 seat = At(a, 1.03f), out_ = (seat - center).Normalized() * 0.34f, side = new Vector3(-out_.Z, 0, out_.X) * 0.62f;
+            Vector3[] lozenge = [seat + out_, seat + side, seat - out_, seat - side];
+            for (int j = 0; j < 4; j++) ink.Stroke(lozenge[j], lozenge[(j + 1) % 4], awake ? 0.018f : 0.012f, I(school, glow));
+            if (awake) ink.Dot(seat + Up(0.02f), 0.05f, I(school, 0.97f));
+            // Each seat is bound to the third from it: two five-pointed stars, one for the schools of matter and one for the laws.
+            ink.Line(At(a), At(a + 3 * Mathf.Tau / 10), 0.009f, I(Ramp.Soul, 0.32f), 24);
         }
     }
 
@@ -566,9 +597,10 @@ public partial class WorldView : SplatScene
                 AddLight(b, 4.8f, SchoolLight(School.Astral), 1.45f * fade, 10.0f);
                 Heat(b, 0.55f, 0.7f * fade);
                 float girth = 0.020f + f.Arg * 0.0022f;
-                light.Stroke(a, b, girth * 5, new Color(1.0f, 0.72f, 0.22f, 0.20f * fade));
-                ink.Stroke(a, b, girth * 2.1f, I(Ramp.Astral, 0.55f, 0.7f * fade));
-                ink.Stroke(a, b, girth, I(Ramp.Astral, 0.99f, 2 * fade));
+                // (The glow is one ellipse, drawn short so that it dies away at the beam's two ends.)
+                light.Stroke(a.Lerp(b, 0.23f), a.Lerp(b, 0.77f), girth * 5, new Color(1.0f, 0.72f, 0.22f, 0.20f * fade));
+                ink.Line(a, b, girth * 2.1f, I(Ramp.Astral, 0.55f, 0.7f * fade));
+                ink.Line(a, b, girth, I(Ramp.Astral, 0.99f, 2 * fade));
                 var beamDir = (b - a).Normalized();
                 var side = beamDir.Cross(Vector3.Up).Normalized();
                 var lift = side.Cross(beamDir);
