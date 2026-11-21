@@ -703,4 +703,100 @@ bake('colossus_head', 0.036, s => {
   flowers(s, [0.5, 0.02, 0.44], 3, R, 0.08);
   shrooms(s, [-0.5, 0.02, 0.3], 3, R, 0.06);
 }, { ...LIT, aoK: 2 });
+
+// ============================================================================
+// THE SUNKEN SANCTUARY: terraces, quays and the arches that stand in the marsh
+// ============================================================================
+
+// Retaining wall holding a terrace 0.4 above the ground before it (faces +z): coursed masonry under a coping, one buttress.
+bake('terrace', 0.04, s => {
+  const R = rnd(71);
+  bond(s, [0, 0.17, 0], [0.5, 0.19, 0.075], 3, 2, R);
+  for (let i = 0; i < 3; i++) stone(s, [(i - 1) * 0.333 + (R() - 0.5) * 0.02, 0.385, 0.012], [0.16, 0.036, 0.105], { ...course, b: 0.06 });
+  stone(s, [-0.38, 0.12, 0.1], [0.07, 0.14, 0.05], pickStone(R));
+  stone(s, [-0.38, 0.29, 0.085], [0.06, 0.05, 0.035], pickStone(R));
+  cushion(s, [0.2, 0.425, 0.02], [0.2, 0.03, 0.1]);
+  vine(s, [[0.3, 0.4, 0.1], [0.33, 0.22, 0.11], [0.28, 0.06, 0.12]], R, 0.011);
+  flowers(s, [-0.1, 0.02, 0.16], 2, R, 0.1);
+}, LIT);
+
+// Quay: the bank faced in masonry down into the water (faces +z), a footing course at the waterline, a mooring ring.
+bake('quay', 0.045, s => {
+  const R = rnd(73);
+  bond(s, [0, -0.44, 0.03], [0.5, 0.4, 0.08], 5, 2, R);
+  for (let i = 0; i < 3; i++) stone(s, [(i - 1) * 0.333, -0.5, 0.14], [0.162, 0.05, 0.06], { ...course, b: -0.05 });
+  for (let i = 0; i < 2; i++) stone(s, [(i - 0.5) * 0.5, -0.03, 0.035], [0.245, 0.036, 0.1], { ...course, b: 0.06 });
+  s.torus([0.22, -0.22, 0.125], 0.045, 0.011, darkIron, { ax: upright, res: 0.016 });
+  s.ball([0.22, -0.17, 0.115], 0.02, darkIron, { res: 0.014 });
+  cushion(s, [-0.25, 0.0, 0.07], [0.16, 0.025, 0.07]);
+  vine(s, [[-0.3, -0.02, 0.13], [-0.27, -0.2, 0.14], [-0.31, -0.38, 0.13]], R, 0.011);
+}, LIT);
+
+// Water stair: worn treads going down from the bank into the marsh (toward +z) between low cheek walls.
+bake('steps', 0.04, s => {
+  const R = rnd(79);
+  for (let i = 0; i < 5; i++) {
+    const cut = (R() - 0.5) * 0.3;
+    for (const [a, b] of [[-0.36, cut], [cut, 0.36]])
+      stone(s, [(a + b) / 2, -0.09 - i * 0.14, 0.07 + i * 0.15], [(b - a) / 2 - 0.006, 0.07, 0.082], { ...pickStone(R), b: 0.04 - i * 0.03 });
+  }
+  for (const sx of [-1, 1]) {
+    bond(s, [sx * 0.44, -0.42, 0.36], [0.065, 0.4, 0.4], 5, 2, R, { turn: true });
+    stone(s, [sx * 0.44, 0.02, 0.1], [0.085, 0.06, 0.1], { ...course, b: 0.05 });
+  }
+  cushion(s, [0.44, 0.0, 0.5], [0.07, 0.03, 0.16]);
+  shrooms(s, [-0.3, -0.5, 0.52], 2, R, 0.04);
+}, LIT);
+
+// Aqueduct: one bay of the old water bridge, pier to pier 2 apart along x. Each bay owns its left pier, so bays chain;
+// `fallen` is the bay where the run breaks off, half its arch still reaching out over the water.
+function aqueduct(s, fallen) {
+  const R = rnd(fallen ? 89 : 83), spring = 1.25, w = 0.76, rise = 0.6, t = 0.2;
+  bond(s, [-1, -0.42, 0], [0.31, 0.42, 0.31], 3, 2, R);
+  const top = pier(s, -1, 0, spring, 0.2, R, { glyphs: 0 });
+  const crown = top + voussoirs(s, 0, top, 0, w, rise, t, 0.44, 6, R, (i, sx) => !fallen || (sx < 0 && i < 4)), deck = crown + 0.26;
+  const hole = ogive(w + t + 0.01, crown - top, 0, 8).reverse().map(([x, y]) => [x, y + top]);
+  if (fallen) {
+    // What is left of the spandrel steps down toward the break.
+    s.extrude([[[-1.22, top], [-1.22, deck], [-0.5, deck], [-0.42, deck - 0.2], [-0.2, deck - 0.3], [-0.12, crown - 0.16], ...hole.filter(([x]) => x < -0.3)]], [0, 0, 0], 0.4, coursed(ashlar, 0.15, 0.34), { rd: 0.016 });
+    stone(s, [-0.86, deck + 0.05, 0], [0.38, 0.05, 0.3], { ...course, b: 0.05 });
+    cushion(s, [-0.5, deck + 0.02, 0.0], [0.2, 0.05, 0.2]);
+    vine(s, [[-0.3, deck - 0.25, 0.22], [-0.24, deck - 0.8, 0.24], [-0.3, deck - 1.3, 0.23], [-0.25, deck - 1.7, 0.24]], R, 0.016);
+  } else {
+    s.extrude([[[-1.22, top], [-1.22, deck], [1.22, deck], [1.22, top], ...hole]], [0, 0, 0], 0.4, coursed(ashlar, 0.15, 0.34), { rd: 0.016 });
+    keystone(s, 0, crown - t - 0.03, crown + 0.05, 0, 0.46);
+    // The channel the water ran in: a slab between two low parapets.
+    stone(s, [0, deck + 0.04, 0], [1.2, 0.045, 0.3], { ...course, b: 0.04 });
+    for (const k of [-1, 1]) for (let i = 0; i < 5; i++)
+      if (R() > 0.2) stone(s, [-0.96 + i * 0.48, deck + 0.14, k * 0.25], [0.225, 0.06, 0.05], pickStone(R));
+    cushion(s, [0.4, deck + 0.1, 0.02], [0.3, 0.04, 0.18]);
+    vine(s, [[0.7, deck, 0.22], [0.76, deck - 0.5, 0.24], [0.7, deck - 1.0, 0.23]], R, 0.016);
+    vine(s, [[-0.6, deck, -0.22], [-0.56, deck - 0.4, -0.24]], R, 0.016);
+  }
+  vine(s, [[-1.16, top - 0.1, 0.2], [-1.2, top - 0.6, 0.24], [-1.14, top - 1.0, 0.23]], R, 0.014);
+}
+bake('aqueduct', 0.05, s => aqueduct(s, false), LIT);
+bake('aqueduct_end', 0.05, s => aqueduct(s, true), LIT);
+
+// Sunken arch: a gateway of the drowned precinct still standing in the water, its crown gone on one side.
+// Set at the island's edge between the eye and the field, it frames what lies beyond.
+bake('sunken_arch', 0.05, s => {
+  const R = rnd(97), h = 2.1, w = 0.74, px = w + 0.2;
+  for (const sx of [-1, 1]) bond(s, [sx * px, -0.42, 0], [0.34, 0.42, 0.34], 3, 2, R);
+  const top = pier(s, -px, 0, h, 0.2, R);
+  pier(s, px, 0, h, 0.2, R, { band: 0.6 });
+  const crown = top + voussoirs(s, 0, top, 0, w, w * 1.3, 0.24, 0.44, 8, R, (i, sx) => sx < 0 || i < 5);
+  // The gable that rode the arch survives over the whole side.
+  s.extrude([[[-px - 0.24, top], [-px - 0.24, crown + 0.1], [-0.5, crown + 0.42], [-0.16, crown + 0.5], [-0.1, crown + 0.2], [-0.3, crown],
+    ...ogive(w + 0.25, crown - top, 0, 8).reverse().map(([x, y]) => [x, y + top]).filter(([x]) => x < -0.34)]], [0, 0, 0], 0.4, coursed(ashlar, 0.16, 0.36), { rd: 0.018 });
+  pinnacle(s, -px, crown + 0.1, 0, 0.5, 0.11);
+  for (const k of [-1, 1]) sunburst(s, [-px, 1.5, k * 0.215], 0.1, { ...gilt, b: 0.2 }, { n: 8 });
+  cushion(s, [-0.62, crown + 0.36, 0.02], [0.22, 0.05, 0.18]);
+  cushion(s, [px, top + 0.03, 0.0], [0.2, 0.05, 0.2]);
+  flowers(s, [px, top + 0.08, 0.0], 3, R, 0.1);
+  vine(s, [[-0.3, crown + 0.2, 0.22], [-0.26, crown - 0.4, 0.25], [-0.32, crown - 1.0, 0.24], [-0.26, crown - 1.5, 0.25]], R, 0.018);
+  vine(s, [[px + 0.1, top, 0.22], [px + 0.16, top - 0.6, 0.25], [px + 0.1, top - 1.2, 0.24]], R, 0.018);
+  vine(s, [[px - 0.2, top, -0.2], [px - 0.24, top - 0.5, -0.24]], R, 0.016);
+  vine(s, [[-px - 0.16, top + 0.4, -0.2], [-px - 0.2, top - 0.3, -0.24], [-px - 0.15, top - 0.9, -0.23]], R, 0.016);
+}, LIT);
 };

@@ -84,7 +84,7 @@ void fragment() {
 	vec3 hit = origin + ray * reach;
 	bool surface = DEPTH(p) > 0.0;
 	// Depth of field, barely there: the diorama's near and far edges fall a little out of focus.
-	float blur = smoothstep(0.3, 0.8, abs(d - u_focus.x) / u_focus.y) * 2.4 * float(w);
+	float blur = smoothstep(0.3, 0.8, abs(d - u_focus.x) / u_focus.y) * 1.8 * float(w);
 	if (blur > 0.4) {
 		for (int i = 0; i < 8; i++) {
 			float a = float(i) * 0.7854 + ign(FRAGCOORD.xy) * 6.2832;

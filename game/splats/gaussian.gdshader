@@ -158,7 +158,7 @@ void vertex() {
 			int lg = int(COLOR.g + 0.5);
 			float open = float(lg >> 7) / 15.0, reach = 0.45 + 0.55 * open;
 			vec2 edge = (world.xz - u_island.xy) * u_island.zw;
-			float dark = smoothstep(0.85, 1.4, length(edge)) * 0.4 + (1.0 - smoothstep(-1.1, 0.0, world.y)) * 0.45;
+			float dark = smoothstep(1.05, 1.7, length(edge)) * 0.4 + (1.0 - smoothstep(-1.1, 0.0, world.y)) * 0.45;
 			float wrap = 0.12 + 0.6 * fb.y;
 
 			// Sky and moon.

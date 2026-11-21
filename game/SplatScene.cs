@@ -476,7 +476,8 @@ public partial class SplatScene : Node3D
             material.SetShaderParameter("u_moon_dir", Moon);
         }
         gaussian.SetShaderParameter("u_shadow_movers", movers.GetTexture());
-        inkPost.SetShaderParameter("u_water", waterMat == null ? -0.2f : waterLevel);
+        inkPost.SetShaderParameter("u_water", waterLevel);
+        inkPost.SetShaderParameter("u_mist", waterMat == null ? 0f : 1f);
     }
 
     // Top-down height of the banks, which the water shoals and foams against.
@@ -667,7 +668,7 @@ public partial class SplatScene : Node3D
             float aspect = size.Y / Mathf.Max(size.X, 1);
             float fit = Mathf.Max(width * aspect, height);
             float inspection = Mathf.Max(level.W * aspect, level.H * 0.7f + 2);
-            span = Mathf.Lerp(inspection, fit, Mathf.SmoothStep(0.62f, 1, zoom)) * zoom;
+            span = Mathf.Lerp(inspection, fit, Mathf.SmoothStep(0.62f, 1, zoom)) * zoom * (Fov > 0 ? 1.06f : 1);
         }
         float away = Fov > 0 ? span / (2 * Mathf.Tan(Mathf.DegToRad(Fov) / 2)) : 60;
         var eye = new Vector3(Mathf.Sin(yaw) * Mathf.Cos(pitch), Mathf.Sin(pitch), Mathf.Cos(yaw) * Mathf.Cos(pitch));
@@ -727,11 +728,26 @@ public partial class SplatScene : Node3D
         char At(int x, int y) => x >= 0 && y >= 0 && x < lv.W && y < lv.H ? terrain[y * lv.W + x] : 'w';
         bool Road(int x, int y) => At(x, y) is '.' or '~' or 'S' or 'G';
         Vector3? Lane(int x, int y) => Road(x + 1, y) ? Vector3.Right : Road(x - 1, y) ? Vector3.Left : Road(x, y + 1) ? Vector3.Back : Road(x, y - 1) ? Vector3.Forward : null;
+        // Ground away from the lanes stands in terraces, climbing toward the back of the island.
+        var rise = new int[lv.W * lv.H];
+        int Rise(int x, int y) => x >= 0 && y >= 0 && x < lv.W && y < lv.H ? rise[y * lv.W + x] : 0;
+        for (int y = 0; y < lv.H; y++)
+            for (int x = 0; x < lv.W; x++)
+            {
+                if (At(x, y) is 'w' or 'o' or 'H' || Road(x, y)) continue;
+                int clear = 3;
+                for (int j = -2; j <= 2; j++)
+                    for (int i = -2; i <= 2; i++)
+                        if (Road(x + i, y + j) || At(x + i, y + j) is 'o' or 'H') clear = Math.Min(clear, Math.Max(Math.Abs(i), Math.Abs(j)));
+                rise[y * lv.W + x] = Math.Clamp((int)(1.5f * (1 - (y + 0.5f) / lv.H) + 0.9f * Noise.Value(x, y, 3.1f, 57)), 0, clear - 1);
+            }
+        const float step = 0.4f;
         for (int y = 0; y < lv.H; y++)
             for (int x = 0; x < lv.W; x++)
             {
                 char tile = At(x, y);
-                var p = Center(x, y);
+                var ground = Center(x, y);
+                var p = ground + Vector3.Up * (step * Rise(x, y));
                 var ink = Chunk(x, y);
                 float distance = new Vector2((x + 0.5f) / lv.W - 0.50f, (y + 0.5f) / lv.H - 0.56f).Length();
                 float moody = 1.04f - 0.32f * distance + (Roll() - 0.5f) * 0.08f;
@@ -740,11 +756,11 @@ public partial class SplatScene : Node3D
                 bool lane = Road(x, y);
                 if (tile == 'w')
                 {
-                    if (Roll() < 0.46f) Stamp(ink, "lilies", p with { Y = -0.455f }, 0.75f + 0.42f * Roll(), yaw, moody);
+                    if (Roll() < 0.46f) Stamp(ink, "lilies", p + Vector3.Up * -0.455f, 0.75f + 0.42f * Roll(), yaw, moody);
                     if (!sunkenHead && Roll() < 0.1f && At(x, y - 1) != 'w' && At(x, y + 1) == 'w')
                     {
                         sunkenHead = true;
-                        Stamp(ink, "colossus_head", p with { Y = -0.62f }, 1.15f, 0.5f + yaw);
+                        Stamp(ink, "colossus_head", p + Vector3.Up * -0.62f, 1.15f, 0.5f + yaw);
                     }
                     continue;
                 }
@@ -760,10 +776,23 @@ public partial class SplatScene : Node3D
                 }
                 // A pad's sod is pressed flat: long grass would bury the slab.
                 else Stamp(ink, "bank" + variant, p, new Vector3(1, tile == 'o' ? 0.25f : 1, 0.88f), random.Next(2) * Mathf.Pi, moody * 1.25f);
-                if (At(x, y + 1) == 'w') Stamp(ink, "shore", p + new Vector3(0, 0, 0.46f), 1, 0, 0.88f);
-                if (At(x, y - 1) == 'w') Stamp(ink, "shore", p + new Vector3(0, 0, -0.46f), 1, Mathf.Pi, 0.82f);
-                if (At(x - 1, y) == 'w') Stamp(ink, "shore", p + new Vector3(-0.49f, 0, 0), 1, -Mathf.Pi / 2, 0.85f);
-                if (At(x + 1, y) == 'w') Stamp(ink, "shore", p + new Vector3(0.49f, 0, 0), 1, Mathf.Pi / 2, 0.78f);
+                // Edges. A bank meets the water as basalt, as a quay where the place is built up, here and there as a stair;
+                // a terrace is held by a wall for each step it stands above its neighbour.
+                for (int side = 0; side < 4; side++)
+                {
+                    int dx = side == 2 ? -1 : side == 3 ? 1 : 0, dz = side == 0 ? 1 : side == 1 ? -1 : 0;
+                    var outward = new Vector3(dx, 0, dz);
+                    float facing = Mathf.Atan2(dx, dz), tone = 0.78f + 0.1f * Noise.H01(x, y, side);
+                    if (At(x + dx, y + dz) == 'w')
+                    {
+                        bool built = lane || tile is 'o' or 'R' or 'I' or 'H';
+                        string edge = !built && At(x + 2 * dx, y + 2 * dz) == 'w' && Noise.H01(x * 7 + side, y, 91) < 0.07f ? "steps"
+                            : built || Noise.H01(x, y * 5 + side, 93) < 0.22f ? "quay" : "shore";
+                        Stamp(ink, edge, ground + outward * (edge == "quay" ? 0.42f : 0.47f), 1, facing, tone);
+                    }
+                    for (int k = Rise(x + dx, y + dz); k < Rise(x, y); k++)
+                        Stamp(ink, "terrace", ground + outward * 0.44f + Vector3.Up * (step * k - 0.02f), 1, facing, tone + 0.12f);
+                }
                 void Scatter(string[] pool, int count)
                 {
                     for (int i = 0; i < count; i++)
@@ -782,19 +811,19 @@ public partial class SplatScene : Node3D
                     case 'o':
                         Stamp(ink, "pad", p); break;
                     case 'I':
-                        Stamp(ink, variant == 0 ? "obelisk" : "pillar", p with { Y = -0.06f }, (Road(x, y - 1) ? 0.55f : 0.88f) * (variant == 0 ? 0.8f : 1), yaw);
+                        Stamp(ink, variant == 0 ? "obelisk" : "pillar", p + Vector3.Up * -0.06f, (Road(x, y - 1) ? 0.55f : 0.88f) * (variant == 0 ? 0.8f : 1), yaw);
                         break;
                     case 'R':
                         if (variant == 0 && Lane(x, y) is { } facing)
                         {
-                            Stamp(ink, "shrine", p with { Y = -0.08f }, 0.72f, Mathf.Atan2(facing.X, facing.Z));
+                            Stamp(ink, "shrine", p + Vector3.Up * -0.08f, 0.72f, Mathf.Atan2(facing.X, facing.Z));
                             lamps.Add(p + Vector3.Up * 0.3f + facing * 0.3f);
                         }
-                        else if (variant == 1) Stamp(ink, "sarcophagus", p with { Y = -0.08f }, 0.6f, yaw * 2);
-                        else Stamp(ink, "ruin", p with { Y = -0.10f }, Road(x, y - 1) ? 0.51f : 0.72f, yaw);
+                        else if (variant == 1) Stamp(ink, "sarcophagus", p + Vector3.Up * -0.08f, 0.6f, yaw * 2);
+                        else Stamp(ink, "ruin", p + Vector3.Up * -0.10f, Road(x, y - 1) ? 0.51f : 0.72f, yaw);
                         break;
                     case 'H':
-                        Stamp(ink, "drake", p with { Y = -0.08f }, 0.65f, 0.25f);
+                        Stamp(ink, "drake", p + Vector3.Up * -0.08f, 0.65f, 0.25f);
                         lamps.Add(p + new Vector3(0.1f, 0.25f, 0.55f));
                         break;
                     case 'T':
@@ -817,7 +846,7 @@ public partial class SplatScene : Node3D
                         float gateYaw = x == 0 ? 0.42f : tile == 'G' ? -0.65f : 0;
                         float size = tile == 'G' ? 1.33f : 1.06f;
                         var iris = p + Vector3.Up * size;
-                        Stamp(ink, "gate", p with { Y = -0.03f }, size, gateYaw);
+                        Stamp(ink, "gate", p + Vector3.Up * -0.03f, size, gateYaw);
                         Portal(stage, iris, 1.02f * size, gateYaw, tile == 'G' ? Ramp.Astral : Ramp.Rift, tile == 'G' ? 0.28f : -0.35f);
                         break;
                     case '#':
@@ -833,7 +862,25 @@ public partial class SplatScene : Node3D
         if (lv.H >= 11 && lv.W >= 19)
             foreach (int x in new[] { 3, 7, lv.W - 6 })
                 if (!Enumerable.Range(x - 1, 3).Any(i => Enumerable.Range(0, 2).Any(y => Road(i, y) || At(i, y) == 'o')))
-                    Stamp(Chunk(x, 1), x == 7 ? "standard" : "abbey", Center(x, 1) with { Y = -0.07f }, x == 7 ? 1.15f : 0.82f, 0, 0.87f);
+                    Stamp(Chunk(x, 1), x == 7 ? "standard" : "abbey", Center(x, 1) + Vector3.Up * (step * Rise(x, 1) - 0.07f), x == 7 ? 1.15f : 0.82f, 0, 0.87f);
+        // Beyond the banks: a broken aqueduct along the far side, drowned gateways framing the near corners, lone piers.
+        // Each level seats them its own way.
+        int seat = string.Concat(lv.Rows).Aggregate(17, (a, c) => unchecked(a * 31 + c)) & 0xffff, bays = 3 + seat % 2;
+        bool east = seat % 2 == 0;
+        for (int i = 0; i <= bays; i++)
+        {
+            // A bay owns its left pier; turned about, the run marches (and breaks off) the other way.
+            float x = east ? 3.5f + seat % 5 + 2 * i : lv.W - 3.5f - seat % 5 - 2 * i;
+            Stamp(Chunk((int)x, -2), i == bays ? "aqueduct_end" : "aqueduct", new Vector3(x, 0, -1.45f), 1, east ? 0 : Mathf.Pi, 0.8f);
+        }
+        Stamp(Chunk(0, lv.H), "sunken_arch", new Vector3(0.6f + seat % 3 * 0.4f, 0, lv.H + 1.7f), 1, 0.55f, 0.8f);
+        Stamp(Chunk(lv.W - 1, lv.H), "sunken_arch", new Vector3(lv.W - 0.9f - seat % 2 * 0.5f, 0, lv.H + 1.3f), 0.85f, Mathf.Pi - 0.7f, 0.75f);
+        for (int i = 0; i < 4; i++)
+        {
+            float a = seat + i * 1.9f;
+            var at = new Vector3(lv.W * 0.5f + Mathf.Cos(a) * (lv.W * 0.5f + 1.6f), -0.3f, lv.H * 0.5f + Mathf.Sin(a) * (lv.H * 0.5f + 1.5f));
+            Stamp(Chunk((int)at.X, (int)at.Z), "pillar", at, 0.85f + 0.3f * Noise.H01(i, seat, 3), a, 0.75f);
+        }
         Lamps(chunks.Values, lamps);
         lanterns.AddRange(lamps);
         // Water throws its light back up under banks, arches and overhangs.
