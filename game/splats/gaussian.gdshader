@@ -6,15 +6,16 @@ render_mode unshaded, cull_disabled, skip_vertex_transform, shadows_disabled, fo
 // surface normal. Sky light is baked; the moon, lanterns, spell lights and the eye's angle walk the dab along its ramp
 // and add the glints its finish allows, so light wraps the sculpted form and changes as the camera orbits.
 // Effect particles are unlit: COLOR.g is heat along the ramp, COLOR.b coverage (0.5 = solid, less thins it, more
-// hardens the rim). FX glows and cools from core to rim, SMOKE only cools, FLAT is one stop.
+// hardens the rim). FX glows and cools from core to rim, SMOKE only cools, FLAT is one stop, MOTE is dust that
+// shows only where moonlight reaches it.
 uniform sampler2D palette : source_color, filter_nearest;
 uniform sampler2D finishes : filter_nearest; // per row: (specular, gloss, anisotropy, fresnel), (sheen, translucency, metal, facet)
 uniform vec4 u_light_pos[16]; // xyz = world pos, w = 1 / radius
 uniform vec4 u_light_col[16]; // rgb = linear color, a = intensity
 uniform int u_light_count = 0;
 uniform vec4 u_island = vec4(11.0, 6.5, 0.09, 0.15); // xz center, 1 / radii: darkness gathers outside
-uniform float u_ambient = 0.85; // gain on the baked sky light
-uniform float u_moon = 0.26;    // ramp a surface facing the moon gains
+uniform float u_ambient = 0.62; // gain on the baked sky light
+uniform float u_moon = 0.40;    // ramp a surface facing the moon gains
 uniform float u_grain = 0.5;    // ramp stops of per-splat variation
 uniform vec3 u_lamp = vec3(1.0, 0.52, 0.18);
 uniform vec3 u_bounce = vec3(0.25, 0.85, 1.0);
@@ -29,7 +30,7 @@ instance uniform vec4 rim = vec4(0.0); // light caught on the silhouette: rgb, s
 instance uniform vec4 gait = vec4(0.0); // stride on xz, lift on y; w marks a flier (it only beats)
 instance uniform bool land = false; // stamped ground: CUSTOM.z is its baked moonlight
 
-const int SOLID = 0, FOLIAGE = 1, LOOSE = 2, GLOW = 3, FX = 4, SMOKE = 5, FLAT = 6;
+const int SOLID = 0, FOLIAGE = 1, LOOSE = 2, GLOW = 3, FX = 4, SMOKE = 5, FLAT = 6, MOTE = 7;
 const uint SHADOW_VIEW = 262144u, MIRROR_VIEW = 524288u;
 const vec3 MOONLIGHT = vec3(0.62, 0.78, 1.0);
 const float EDGE = 3.0; // kernel radius squared where a dab ends
@@ -136,7 +137,10 @@ void vertex() {
 		if (kind >= FX) {
 			vec3 c = ramp(row, COLOR.g + grain * 0.5);
 			float v = peak(c);
-			dab = kind == FX ? emit(c, 0.8 + 3.2 * v * v * v) : c;
+			// Heat takes its hue from the ramp's saturated middle: the pale top stops would bloom milky.
+			vec3 hue = ramp(row, min(COLOR.g, 0.6));
+			dab = kind == FX || kind == MOTE ? emit(mix(c, hue * (v / max(peak(hue), 1e-4)), 0.75), 0.85 + 2.4 * v * v * v) : c;
+			if (kind == MOTE) dab *= moonlit(world, vec3(0.0), seed) * 0.5;
 			soft = vec2(COLOR.b * 2.0, kind == FLAT ? 0.0 : 0.11);
 			code = SOFT;
 		} else if (kind == GLOW) {
@@ -166,7 +170,7 @@ void vertex() {
 			// Baked lantern and water bounce, then whatever is casting right now.
 			float lamp = COLOR.b * (0.9 + 0.1 * sin(TIME * 9.0 + world.x * 4.0 + world.z * 3.0));
 			vec3 hue = u_lamp * lamp + u_bounce * COLOR.a;
-			float gain = lamp * 0.8 + COLOR.a * 0.5;
+			float gain = lamp * 1.25 + COLOR.a * 0.5;
 			for (int i = 0; i < u_light_count; i++) {
 				vec3 d = u_light_pos[i].xyz - world;
 				float far = length(d), r = far * u_light_pos[i].w;

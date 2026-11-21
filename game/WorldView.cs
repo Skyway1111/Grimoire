@@ -23,6 +23,7 @@ public partial class WorldView : SplatScene
     readonly Dictionary<string, int> propCursors = [];
 
     int[] pads = [], gates = [];
+    int seedless;
     float clock, rumble, lastBeam;
     bool primed;
 
@@ -140,6 +141,13 @@ public partial class WorldView : SplatScene
                 case FxKind.Leak: rumble = 0.13f; life = 0.62f; break;
                 case FxKind.Death: Fall(f.Arg); life = 0.8f; break;
             }
+            // Whatever lands or bursts sends rings across any water near it.
+            float splash = f.Kind switch {
+                FxKind.Splash => 1.2f, FxKind.Mire or FxKind.Spike or FxKind.Collapse => 0.8f, FxKind.Nova or FxKind.Pulse => 0.6f,
+                FxKind.React => (Reaction)f.Arg is Reaction.Detonate or Reaction.Shatter ? 1.4f : 0.7f, FxKind.Death => 0.35f, _ => 0 };
+            if (splash > 0)
+                for (int i = 0; i < 3; i++)
+                    Ripple((f.Kind == FxKind.Death ? to : from) + Radial(seedless++ * 2.4f) * (0.5f + 0.9f * i), splash / (1 + i));
             int seed = unchecked(w.Tick * 73 + f.X1 + f.Y0);
             casts.Add(new Cast(f, from, to, born, life, seed, (socket?.Range ?? 1000) / (float)Content.Tile));
             Sound(f, pedestal);
@@ -383,6 +391,7 @@ public partial class WorldView : SplatScene
             var c = goal ? new Color(1.0f, 0.62f, 0.16f) : new Color(0.42f, 0.18f, 1.0f);
             var p = Tile(t);
             AddLight(p + Up(goal ? 1.6f : 1.3f), goal ? 5.6f : 4.8f, c, goal ? 0.9f : 0.8f, 5.0f);
+            Heat(p + Up(goal ? 1.33f : 1.06f), goal ? 0.75f : 0.6f, 0.45f, true);
             light.Ellipsoid(p + Up(0.10f), new Vector3(0.84f, 0.018f, 0.94f), c with { A = 0.08f });
             for (int i = 0; i < 18; i++)
             {
@@ -391,6 +400,7 @@ public partial class WorldView : SplatScene
                     I(goal ? Ramp.Astral : Ramp.Rift, 0.9f - 0.4f * k, 2 * Mathf.Sin(k * Mathf.Pi)));
             }
         }
+        Motes(new Aabb(new Vector3(-1, 0.1f, -1), new Vector3(level.W + 2, 3.2f, level.H + 2)), clock, 320);
         // Fireflies over the marsh.
         for (int i = 0; i < 64; i++)
         {
@@ -503,6 +513,7 @@ public partial class WorldView : SplatScene
             var p = FloorAt(well.X, well.Y) + Up(0.34f);
             float r = well.Radius / (float)Content.Tile;
             AddLight(p + Up(0.4f), r * 2.2f, SchoolLight(School.Force), 1.35f, 8.0f);
+            Heat(p + Up(0.1f), r * 1.05f, 0.9f, true);
             PlaceProp("rune_ring", p - Up(0.06f), new Vector3(0.22f * Mathf.Sin(GameClock * 2.4f), GameClock * 1.9f, 0.16f), Vector3.One * (r * 0.82f), Pal.Of(School.Force, 2));
             PlaceProp("rune_ring", p + Up(0.18f), new Vector3(-0.32f, -GameClock * 2.6f, 0.25f * Mathf.Cos(GameClock * 1.8f)), Vector3.One * (r * 0.48f), Pal.Of(School.Force, 3));
             ink.Dot(p + Up(0.1f), 0.085f, I(Ramp.Shade, 0));
@@ -543,6 +554,7 @@ public partial class WorldView : SplatScene
 
             case FxKind.Beam:
                 AddLight(b, 4.8f, SchoolLight(School.Astral), 1.45f * fade, 10.0f);
+                Heat(b, 0.55f, 0.7f * fade);
                 float girth = 0.020f + f.Arg * 0.0022f;
                 ink.Stroke(a, b, girth * 2.1f, I(Ramp.Astral, 0.55f, 0.7f * fade));
                 ink.Stroke(a, b, girth, I(Ramp.Astral, 0.99f, 2 * fade));
@@ -581,6 +593,7 @@ public partial class WorldView : SplatScene
                 var dir = new Vector3(b.X - a.X, 0, b.Z - a.Z).Normalized();
                 float halfAngle = Mathf.Acos(Mathf.Sqrt(Content.ConeCosSqPct / 100f));
                 AddLight(a + dir * (range * 0.55f), range * 2.1f, new Color(1.2f, 0.44f, 0.08f), 1.65f * fade, 11.0f);
+                Heat(a + dir * (range * 0.55f) + Up(0.3f), range * 0.9f, 1.1f * fade);
                 for (int i = 0; i < 90; i++)
                 {
                     float u = k * 1.25f - H(i, seed, 2) * 0.42f;
@@ -675,6 +688,7 @@ public partial class WorldView : SplatScene
                         Burst(a, Ramp.Frost, k, seed, 26, reaction == Reaction.Shatter ? 1.75f : 0.92f, 0.022f);
                         break;
                     case Reaction.Detonate:
+                        Heat(a + Up(0.5f), 1.9f, 1.6f * fade);
                         // Fireball swelling from white heat through orange to rolling smoke.
                         for (int i = 0; i < 40; i++)
                         {

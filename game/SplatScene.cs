@@ -91,6 +91,7 @@ public partial class SplatScene : Node3D
     readonly List<(Node3D Body, float Time)> fallen = [];
     readonly List<(MultiMeshInstance3D Ring, float Speed)> spinners = [];
     readonly List<(Vector3 P, float Radius, float Yaw, Ramp Ramp)> portals = [];
+    readonly List<Vector3> lanterns = [];
     /// Per-frame effect batches: additive light, solid ink particles, multiplied shadow.
     protected SplatLight light = null!, ink = null!, shade = null!;
     protected Camera3D camera = null!;
@@ -149,20 +150,32 @@ public partial class SplatScene : Node3D
     /// Rings spread on the water from p (if there is water there).
     protected void Ripple(Vector3 p, float strength) => ripples[ripple++ % 24] = new Vector4(p.X, p.Z, now, strength);
 
+    // Air hot or wrung enough to bend what is seen through it: xyz, radius (negative swirls rather than rises).
+    readonly Vector4[] heat = new Vector4[8];
+    readonly float[] heatGain = new float[8];
+    int heatCount;
+    protected void Heat(Vector3 p, float radius, float gain, bool swirl = false)
+    {
+        if (heatCount == 8 || gain <= 0.01f) return;
+        heat[heatCount] = new Vector4(p.X, p.Y, p.Z, swirl ? -radius : radius);
+        heatGain[heatCount++] = gain;
+    }
+
     protected void FlushLights()
     {
         now += (float)GetProcessDeltaTime();
-        gaussian.SetShaderParameter("u_light_pos", lightPos);
-        gaussian.SetShaderParameter("u_light_col", lightCol);
-        gaussian.SetShaderParameter("u_light_count", lightCount);
-        if (waterMat != null)
+        foreach (var material in new[] { gaussian, inkPost, waterMat })
         {
-            waterMat.SetShaderParameter("u_light_pos", lightPos);
-            waterMat.SetShaderParameter("u_light_col", lightCol);
-            waterMat.SetShaderParameter("u_light_count", lightCount);
-            waterMat.SetShaderParameter("u_ripples", ripples);
-            waterMat.SetShaderParameter("u_now", now);
+            material?.SetShaderParameter("u_light_pos", lightPos);
+            material?.SetShaderParameter("u_light_col", lightCol);
+            material?.SetShaderParameter("u_light_count", lightCount);
         }
+        inkPost.SetShaderParameter("u_heat", heat);
+        inkPost.SetShaderParameter("u_heat_gain", heatGain);
+        inkPost.SetShaderParameter("u_heat_count", heatCount);
+        heatCount = 0;
+        waterMat?.SetShaderParameter("u_ripples", ripples);
+        waterMat?.SetShaderParameter("u_now", now);
     }
 
     static Color[][] ramps = [];
@@ -233,7 +246,12 @@ public partial class SplatScene : Node3D
         spinners.Add((ring, spinSpeed));
     }
 
-    protected void FlushEffects() { light.Flush(); ink.Flush(); shade.Flush(); }
+    protected void FlushEffects()
+    {
+        // Each lantern's flame hangs a small warm glow in the air.
+        foreach (var p in lanterns) light.Dot(p, 0.30f, new Color(1.0f, 0.50f, 0.16f, 0.085f));
+        light.Flush(); ink.Flush(); shade.Flush();
+    }
 
     void Effects(Node3D parent, Aabb bounds)
     {
@@ -373,7 +391,7 @@ public partial class SplatScene : Node3D
     // Lantern light baked into each splat; the shader adds it as warm, flickering light.
     static void Lamps(IEnumerable<List<Splat>> chunks, List<Vector3> lamps)
     {
-        const float reach = 2.6f;
+        const float reach = 3.1f;
         foreach (var chunk in chunks)
             for (int i = 0; i < chunk.Count; i++)
             {
@@ -448,10 +466,15 @@ public partial class SplatScene : Node3D
         var cast = View(root, new Vector2I(1024, 1024), Movers | ShadowView, Distant, out var movers);
         cast.Transform = eye;
         (cast.Size, cast.Near, cast.Far) = (span, 0.5f, 64);
-        gaussian.SetShaderParameter("u_shadow", toMap);
-        gaussian.SetShaderParameter("u_shadow_land", ImageTexture.CreateFromImage(image));
+        var land = ImageTexture.CreateFromImage(image);
+        foreach (var material in new[] { gaussian, inkPost })
+        {
+            material.SetShaderParameter("u_shadow", toMap);
+            material.SetShaderParameter("u_shadow_land", land);
+            material.SetShaderParameter("u_moon_dir", Moon);
+        }
         gaussian.SetShaderParameter("u_shadow_movers", movers.GetTexture());
-        gaussian.SetShaderParameter("u_moon_dir", Moon);
+        inkPost.SetShaderParameter("u_water", waterMat == null ? -0.2f : waterLevel);
     }
 
     // Top-down height of the banks, which the water shoals and foams against.
@@ -534,8 +557,12 @@ public partial class SplatScene : Node3D
     }
 
     static Vector4 island;
-    static void Island(Vector2 center, Vector2 radius) =>
-        gaussian.SetShaderParameter("u_island", island = new Vector4(center.X, center.Y, 1 / radius.X, 1 / radius.Y));
+    static void Island(Vector2 center, Vector2 radius)
+    {
+        island = new Vector4(center.X, center.Y, 1 / radius.X, 1 / radius.Y);
+        gaussian.SetShaderParameter("u_island", island);
+        inkPost.SetShaderParameter("u_island", island);
+    }
 
     static Vector3 Center(int x, int y) => new(x + 0.5f, 0, y + 0.5f);
     public Vector3 Tile(int t) => Center(t % level.W, t / level.W);
@@ -658,6 +685,7 @@ public partial class SplatScene : Node3D
         fallen.Clear();
         spinners.Clear();
         portals.Clear();
+        lanterns.Clear();
         Effects(stage, new Aabb(new Vector3(-8, -2, -8), new Vector3(lv.W + 16, 12, lv.H + 16)));
         camera = Camera(stage, Vector3.Zero, new Vector3(0, 1, 1), 16);
         Island(new Vector2(lv.W * 0.5f, lv.H * 0.5f), new Vector2(lv.W * 0.56f, lv.H * 0.64f));
@@ -798,6 +826,7 @@ public partial class SplatScene : Node3D
                 if (!Enumerable.Range(x - 1, 3).Any(i => Enumerable.Range(0, 2).Any(y => Road(i, y) || At(i, y) == 'o')))
                     Stamp(Chunk(x, 1), x == 7 ? "standard" : "abbey", Center(x, 1) with { Y = -0.07f }, x == 7 ? 1.15f : 0.82f, 0, 0.87f);
         Lamps(chunks.Values, lamps);
+        lanterns.AddRange(lamps);
         // Water throws its light back up under banks, arches and overhangs.
         Parallel.ForEach(chunks.Values, chunk =>
         {
@@ -934,24 +963,22 @@ public partial class SplatScene : Node3D
             var p = new Vector3(Mathf.Cos(a) * r, 0.15f + k * 4.4f, Mathf.Sin(a) * r - 0.6f);
             ink.Dot(p, 0.014f + 0.008f * (i % 2), SplatLight.Ink(i % 3 == 0 ? Ramp.Astral : Ramp.Tide, 0.45f + 0.5f * Mathf.Sin(k * Mathf.Pi), 2));
         }
-        Shaft(new Vector3(1.4f, 0, -1.6f), 0.32f, titleClock, 1);
-        Shaft(new Vector3(-2.6f, 0, -0.8f), 0.22f, titleClock, 4);
+        Motes(new Aabb(new Vector3(-5, 0, -4), new Vector3(10, 5, 6)), titleClock, 160);
         DrawPortals(titleClock);
         FlushLights();
         FlushEffects();
     }
 
-    // Moonlight falling in a slow-breathing shaft onto g, dust drifting down it, a pale pool where it lands.
-    protected void Shaft(Vector3 g, float width, float time, int seed)
+    // Dust adrift in the air over a region: the shader shows a mote only where the moon reaches it, so the motes
+    // trace the shafts between the ruins and trees.
+    protected void Motes(Aabb region, float time, int count)
     {
-        float breathe = 0.65f + 0.35f * Mathf.Sin(time * 0.31f + seed * 1.7f);
-        light.Stroke(g, g + Moon * 8, width, new Color(0.55f, 0.68f, 1.0f, 0.09f * breathe));
-        AddLight(g + Vector3.Up * 0.4f, 2.2f, new Color(0.55f, 0.7f, 1.0f), 0.55f * breathe, 1.5f);
-        for (int j = 0; j < 7; j++)
+        for (int i = 0; i < count; i++)
         {
-            float k = Mathf.PosMod(time * 0.045f + j / 7f + seed * 0.13f, 1), a = seed * 2.1f + j * 2.4f + time * 0.2f;
-            ink.Dot(g + Moon * (0.3f + k * 4.5f) + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * 0.22f, 0.011f,
-                SplatLight.Ink(Ramp.Soul, 0.5f + 0.45f * Mathf.Sin(k * Mathf.Pi), Mathf.Sin(k * Mathf.Pi) * 2));
+            float k = Mathf.PosMod(time * (0.012f + 0.02f * Noise.H01(i, 5, 1)) + Noise.H01(i, 7, 2), 1), a = i * 2.4f + time * 0.17f;
+            var p = region.Position + region.Size * new Vector3(Noise.H01(i, 1, 3), 1 - k, Noise.H01(i, 2, 4))
+                + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a * 1.3f)) * 0.3f - Moon * (k * 1.5f);
+            ink.Dot(p, 0.010f + 0.006f * Noise.H01(i, 3, 5), SplatLight.Mote(0.55f + 0.4f * Mathf.Sin(a * 3), 2 * Mathf.Sin(k * Mathf.Pi)));
         }
     }
 

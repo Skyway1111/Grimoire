@@ -2,43 +2,97 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, depth_test_disabled, depth_draw_never, fog_disabled;
 #include "res://splats/project.gdshaderinc"
 
-// Resolve. Contours come from depth and from the surface normals the splats stowed in the color buffer: thin indigo
-// ink where a form ends against something farther and in concave creases, a cool moonlit lip on convex edges and
-// upper rims, contact shadow where forms meet, and a vignette into the void. Widths are in 1080p pixels.
+// Resolve: everything between the splats and the eye.
+// Contours from depth and from the normals the splats stowed in the color buffer: thin indigo ink where a form ends
+// against something farther and in concave creases, a cool lip on convex edges and upper rims, contact shadow where
+// forms meet. Then the air: mist lying on the water, haze that every light and the moon's shafts scatter in, heat
+// that bends what is seen through it, and a vignette into the void. Widths are in 1080p pixels.
 uniform sampler2D screen_tex : hint_screen_texture, filter_nearest;
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 uniform vec3 ink = vec3(0.010, 0.009, 0.030);
 uniform vec3 moon = vec3(0.50, 0.68, 1.0);
-uniform int debug = 0; // 1 shows the stowed normals
+uniform int debug = 0; // 1 shows the stowed normals, 2 the air alone
+
+uniform vec4 u_light_pos[16]; // xyz = world pos, w = 1 / radius
+uniform vec4 u_light_col[16]; // rgb = linear color, a = intensity
+uniform int u_light_count = 0;
+uniform vec4 u_heat[8];       // xyz = world pos, w = radius; negative radius swirls instead of rising
+uniform float u_heat_gain[8];
+uniform int u_heat_count = 0;
+uniform mat4 u_shadow;
+uniform sampler2D u_shadow_land : filter_nearest, repeat_disable;
+uniform vec3 u_moon_dir = vec3(-0.6, 0.64, -0.48);
+uniform float u_water = -0.47;
+uniform vec4 u_island = vec4(11.0, 6.5, 0.09, 0.15);
+uniform float u_mist = 1.0;
+
+const float MIST_DEEP = 0.34; // height over the water at which the mist has thinned to 1/e
+const int SHAFT_STEPS = 10;
 
 void vertex() {
 	POSITION = vec4(VERTEX.xy, 1.0, 1.0);
 }
 
-float depth_at(ivec2 p, ivec2 size, mat4 inv_proj) {
-	vec2 uv = (vec2(p) + 0.5) / vec2(size);
-	vec4 v = inv_proj * vec4(uv * 2.0 - 1.0, texelFetch(depth_tex, p, 0).r, 1.0);
-	return -v.z / v.w;
+float hash(vec2 p) {
+	return fract(sin(dot(p, vec2(52.839, 161.39))) * 41817.419);
+}
+
+float noise(vec2 p) {
+	vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
 }
 
 void fragment() {
 	ivec2 size = ivec2(VIEWPORT_SIZE);
 	ivec2 p = ivec2(FRAGCOORD.xy);
 	int w = max(1, int(VIEWPORT_SIZE.y / 1080.0 + 0.5));
+	mat4 unproject = INV_VIEW_MATRIX * INV_PROJECTION_MATRIX;
+	#define WORLD(pixel, z) (unproject * vec4((vec2(pixel) + 0.5) / VIEWPORT_SIZE * 2.0 - 1.0, z, 1.0))
+	#define DEPTH(pixel) texelFetch(depth_tex, clamp(pixel, ivec2(0), size - 1), 0).r
+
+	// The eye's ray through this pixel.
+	vec4 near = WORLD(p, 1.0), far = WORLD(p, DEPTH(p));
+	vec3 origin = near.xyz / near.w, ray = far.xyz / far.w - origin;
+	float reach = length(ray);
+	ray /= reach;
+
+	// Heat between the eye and the scene bends the view: look up a displaced pixel from here on.
+	vec2 bend = vec2(0.0);
+	for (int i = 0; i < u_heat_count; i++) {
+		vec3 d = u_heat[i].xyz - origin;
+		float along = dot(d, ray), radius = abs(u_heat[i].w), off = length(d - ray * along) / radius;
+		if (off < 1.0 && reach > along - radius) {
+			float k = (1.0 - off) * (1.0 - off) * u_heat_gain[i], phase = FRAGCOORD.y / float(w) * 0.21 + TIME * 7.0 + float(i) * 1.7;
+			bend += u_heat[i].w > 0.0
+				? k * vec2(sin(phase + 2.0 * sin(FRAGCOORD.x / float(w) * 0.13 - TIME * 2.3)), 0.5 * cos(phase * 1.3))
+				: k * 1.8 * normalize(vec2(d.z, -d.x) * mat2(vec2(ray.z, -ray.x), vec2(-ray.x, -ray.z)) + 1e-4) * sin(off * 9.0 - TIME * 5.0);
+		}
+	}
+	if (dot(bend, bend) > 0.0) {
+		p = clamp(p + ivec2(bend * float(w) * 2.6), ivec2(0), size - 1);
+		far = WORLD(p, DEPTH(p));
+		ray = far.xyz / far.w - origin;
+		reach = length(ray);
+		ray /= reach;
+	}
+
 	vec3 col;
 	uint code = unstow(texelFetch(screen_tex, p, 0).rgb, col);
-	float d = depth_at(p, size, INV_PROJECTION_MATRIX);
-	if (d < 80.0 && code < SOFT) {
+	float d = dot(ray * reach, -INV_VIEW_MATRIX[2].xyz);
+	vec3 hit = origin + ray * reach;
+	bool surface = DEPTH(p) > 0.0;
+	if (surface && code < SOFT) {
 		vec3 n = code_normal(code);
 		vec2 nv = (mat3(VIEW_MATRIX) * n).xy;
 		float lit = smoothstep(0.7, 1.4, max(col.r, max(col.g, col.b)));
-		float gap = 0.0, lip = 0.0, crease = 0.0;
+		float gap = 0.0, lip = 0.0, crease = 0.0, shadow = 0.0;
 		for (int i = 0; i < 4; i++) {
 			ivec2 o = ivec2[4](ivec2(0, -1), ivec2(0, 1), ivec2(-1, 0), ivec2(1, 0))[i];
 			ivec2 q = clamp(p + o * w, ivec2(0), size - 1);
 			vec3 unused;
 			uint other = unstow(texelFetch(screen_tex, q, 0).rgb, unused);
-			float step_ = depth_at(q, size, INV_PROJECTION_MATRIX) - d;
+			vec4 there = WORLD(q, DEPTH(q));
+			float step_ = dot(there.xyz / there.w - origin, -INV_VIEW_MATRIX[2].xyz) - d;
 			if (step_ > 0.3) {
 				// The form ends here: its top rim catches the moon, its other edges take ink.
 				if (i == 0) lip = max(lip, 0.75);
@@ -46,23 +100,68 @@ void fragment() {
 			} else if (other < SOFT && abs(step_) < 0.15) {
 				// One surface turning: outward is an edge that catches light, inward a crease that holds shadow.
 				vec2 turn = (mat3(VIEW_MATRIX) * code_normal(other)).xy - nv;
-				float bend = dot(turn, vec2(float(o.x), float(-o.y)));
 				float sharp = smoothstep(0.25, 0.6, 1.0 - dot(n, code_normal(other)));
-				if (bend > 0.0) lip = max(lip, sharp * (0.35 + 0.65 * clamp(n.y, 0.0, 1.0)));
+				if (dot(turn, vec2(float(o.x), float(-o.y))) > 0.0) lip = max(lip, sharp * (0.35 + 0.65 * clamp(n.y, 0.0, 1.0)));
 				else crease = max(crease, sharp);
 			}
 		}
-		float shadow = 0.0;
-		for (int i = 0; i < 4; i++) {
-			ivec2 o = ivec2[4](ivec2(2, 1), ivec2(-1, 2), ivec2(-2, -1), ivec2(1, -2))[i] * w;
-			float dd = d - depth_at(clamp(p + o, ivec2(0), size - 1), size, INV_PROJECTION_MATRIX);
-			shadow += smoothstep(0.05, 0.3, dd) * (1.0 - smoothstep(0.6, 1.2, dd));
+		// Contact shadow: nearer things close by darken, most where they stand right against this pixel.
+		for (int i = 0; i < 8; i++) {
+			float a = float(i) * 0.7854 + ign(FRAGCOORD.xy) * 0.7854;
+			ivec2 q = p + ivec2(vec2(cos(a), sin(a)) * float(w) * (i % 2 == 0 ? 3.0 : 8.0));
+			vec4 there = WORLD(q, DEPTH(q));
+			float nearer = d - dot(there.xyz / there.w - origin, -INV_VIEW_MATRIX[2].xyz);
+			shadow += smoothstep(0.03, 0.22, nearer) * (1.0 - smoothstep(0.5, 1.1, nearer)) * (i % 2 == 0 ? 1.0 : 0.6);
 		}
-		col *= 1.0 - 0.09 * shadow * (1.0 - lit);
+		col *= 1.0 - 0.075 * shadow * (1.0 - lit);
 		col = mix(col, ink + col * 0.3, max(gap, 0.55 * crease) * (1.0 - lit));
 		if (gap < 0.05) col += (col * 0.35 + moon * 0.012) * lip * (1.0 - lit);
 		if (debug == 1) col = n * 0.5 + 0.5;
 	}
+
+	// Air. Mist thickens toward the water as exp(-height / MIST_DEEP); a thin haze stands in it up to the treetops.
+	vec3 air = vec3(0.0);
+	float veil = 1.0;
+	if (u_mist > 0.0) {
+		float top = u_water + 3.2;
+		float enter = ray.y < -1e-4 ? clamp((top - origin.y) / ray.y, 0.0, reach) : 0.0, span = reach - enter;
+		vec3 from = origin + ray * enter;
+		float ea = exp(-(from.y - u_water) / MIST_DEEP), eb = exp(-max(hit.y - u_water, 0.0) / MIST_DEEP), fall = hit.y - from.y;
+		float column = abs(fall) > 1e-3 ? span * MIST_DEEP * (ea - eb) / fall : span * ea;
+		// Drifting banks: thicker here, torn open there, read where the ray sinks into the mist.
+		vec3 low = hit + ray * min(0.0, (hit.y - u_water - MIST_DEEP) / max(-ray.y, 0.05));
+		float banks = noise(low.xz * 0.42 + vec2(TIME * 0.035, -TIME * 0.021)) * noise(low.xz * 1.1 - vec2(TIME * 0.05, TIME * 0.03));
+		float offshore = smoothstep(0.75, 1.5, length((low.xz - u_island.xy) * u_island.zw));
+		float thick = column * u_mist * (0.25 + 2.6 * banks + 1.2 * offshore);
+		veil = exp(-thick * 0.42 - span * 0.002);
+
+		// Moonlight in the haze, cut by the land's shadow: shafts.
+		float shafts = 0.0, pace = span / float(SHAFT_STEPS), start = ign(FRAGCOORD.xy);
+		for (int i = 0; i < SHAFT_STEPS; i++) {
+			vec3 at = from + ray * ((float(i) + start) * pace);
+			vec3 m = (u_shadow * vec4(at, 1.0)).xyz;
+			bool open = any(greaterThan(abs(m.xy), vec2(0.5))) || m.z - 0.05 < textureLod(u_shadow_land, m.xy + 0.5, 0.0).r;
+			shafts += float(open) * (0.035 + exp(-max(at.y - u_water, 0.0) / (MIST_DEEP * 2.2)));
+		}
+		float toward = 0.6 + 0.9 * pow(max(dot(ray, -u_moon_dir) * 0.5 + 0.5, 0.0), 3.0);
+		air += moon * (shafts * pace * 0.011 * toward * u_mist);
+		air += vec3(0.008, 0.019, 0.030) * (1.0 - exp(-thick * 0.42));
+
+		// Every light glows in the air around it, as far as the scene behind lets the eye see into it.
+		for (int i = 0; i < u_light_count; i++) {
+			vec3 to = u_light_pos[i].xyz - origin;
+			float along = dot(to, ray), radius = 0.9 / u_light_pos[i].w, off2 = dot(to, to) - along * along;
+			if (off2 < radius * radius) {
+				float off = sqrt(off2 + 0.006), window = 1.0 - off2 / (radius * radius);
+				float glow = (atan((reach - along) / off) - atan(-along / off)) / off;
+				float damp = 0.35 + exp(-max(u_light_pos[i].y - u_water, 0.0) / 0.9);
+				air += u_light_col[i].rgb * (u_light_col[i].a * glow * window * window * damp * 0.0085 * u_mist);
+			}
+		}
+	}
+	col = col * veil + air;
+	if (debug == 2) col = air;
+
 	vec2 v = (FRAGCOORD.xy / VIEWPORT_SIZE) * 2.0 - 1.0;
 	ALBEDO = col * (1.0 - 0.32 * dot(v * vec2(0.8, 0.9), v * vec2(0.8, 0.9)));
 }

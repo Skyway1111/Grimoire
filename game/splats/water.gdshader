@@ -50,25 +50,28 @@ void fragment() {
 	float time = TIME;
 	vec3 eye = PROJECTION_MATRIX[3][3] == 0.0 ? normalize(INV_VIEW_MATRIX[3].xyz - at) : INV_VIEW_MATRIX[2].xyz;
 
-	// Slope: slow swell, crossed chop bent by drifting noise, then rings.
-	float bend = noise(p * vec2(1.4, 1.1) + time * 0.07), bend2 = noise(p * vec2(2.6, 1.9) - vec2(time * 0.055, -time * 0.065));
+	// Slope: slow swell and crossed chop, each train bent by the ones before it (no lattice to show through), then rings.
+	float bend = 0.5 + 0.5 * sin(p.x * 0.83 + 1.7 * sin(p.y * 0.61 + time * 0.09)), bend2 = 0.5 + 0.5 * sin(p.y * 1.37 - 1.3 * sin(p.x * 0.97 - time * 0.07));
 	vec2 slope = vec2(0.0);
-	for (int i = 0; i < 5; i++) {
-		float a = float(i) * 2.1 + 0.4, f = 1.6 * exp2(float(i) * 0.72);
+	float warp = bend * 2.6 + bend2 * 1.9;
+	for (int i = 0; i < 6; i++) {
+		float a = float(i) * 2.1 + 0.4, f = 1.5 * exp2(float(i) * 0.66);
 		vec2 dir = vec2(cos(a), sin(a));
-		slope += dir * (cos(dot(p, dir) * f + time * (0.55 + 0.22 * float(i)) + bend * 7.0 + bend2 * 4.0 * float(i & 1)) * 0.055 / (1.0 + 0.35 * float(i)));
+		float wave = cos(dot(p, dir) * f + time * (0.55 + 0.22 * float(i)) + warp);
+		slope += dir * (wave * 0.05 / (1.0 + 0.3 * float(i)));
+		warp += wave * 0.9;
 	}
 	for (int i = 0; i < 24; i++) {
 		float age = u_now - u_ripples[i].z;
 		if (u_ripples[i].w > 0.0 && age < 6.0) slope += ring(p, u_ripples[i].xy, age, u_ripples[i].w);
 	}
-	// Rain: each cell of the marsh is struck now and then.
-	vec2 cell = floor(p * 0.6);
-	for (int i = 0; i < 4; i++) {
-		vec2 c = cell + vec2(float(i & 1), float(i >> 1)) - step(fract(p * 0.6), vec2(0.5));
-		float beat = 3.5 + 4.0 * hash(c + 7.7), phase = time / beat + hash(c);
-		vec2 drop = (c + 0.2 + 0.6 * vec2(hash(c + floor(phase)), hash(c - floor(phase)))) / 0.6;
-		slope += ring(p, drop, fract(phase) * beat, 0.3);
+	// Rain: each cell of the marsh is struck now and then, and its ring has died before it could cross the next cell.
+	vec2 cell = floor(p * 0.4);
+	for (int i = 0; i < 9; i++) {
+		vec2 c = cell + vec2(float(i % 3), float(i / 3)) - 1.0;
+		float beat = 2.6 + 4.0 * hash(c + 7.7), phase = time / beat + hash(c), age = fract(phase) * beat;
+		vec2 drop = (c + 0.15 + 0.7 * vec2(hash(c + floor(phase)), hash(c - floor(phase)))) / 0.4;
+		if (age < 1.9) slope += ring(p, drop, age, 0.42 * (1.0 - age / 1.9));
 	}
 	vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
 	float facing = clamp(dot(n, eye), 0.0, 1.0);
@@ -88,7 +91,7 @@ void fragment() {
 		}
 		float wet = 1.0 - smoothstep(0.04, 0.15, texture(land, shore_uv).r);
 		reach = clamp(reach / 9.0, 0.0, 1.0);
-		body = mix(body, shallows.rgb, reach * reach * 0.85 * wet);
+		body = mix(body, shallows.rgb, min(reach * reach, 0.5) * wet);
 		foam = smoothstep(0.45, 0.75, reach) * wet * smoothstep(0.35, 0.6, sin(bend * 9.0 + bend2 * 5.0 + time * 1.3) * 0.5 + 0.5);
 	}
 
@@ -100,7 +103,7 @@ void fragment() {
 	vec3 color = body * (1.0 - fresnel) + (seen * 0.85 + sky * (1.0 - smoothstep(0.0, 0.05, max(seen.r, max(seen.g, seen.b))))) * fresnel;
 
 	// Glitter: the moon's path, and every light near enough, caught on facets of the chop.
-	color += vec3(0.55, 0.72, 1.0) * pow(max(dot(n, normalize(u_moon_dir + eye)), 0.0), 420.0) * 1.6;
+	color += vec3(0.55, 0.72, 1.0) * pow(max(dot(n, normalize(u_moon_dir + eye)), 0.0), 260.0) * 0.2;
 	for (int i = 0; i < u_light_count; i++) {
 		vec3 d = u_light_pos[i].xyz - at;
 		float far = length(d), r = far * u_light_pos[i].w * 0.8;

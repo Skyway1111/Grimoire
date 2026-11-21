@@ -37,6 +37,9 @@ public partial class SplatLight : MultiMeshInstance3D
     public static Color Ink(Ramp ramp, float t, float cover = 1) =>
         new(FirstRow + (int)ramp + 256 * (ramp is Ramp.Smoke or Ramp.Steam ? 5 : ramp is Ramp.Shade or Ramp.Water or Ramp.Mire or Ramp.Ice or Ramp.Char ? 6 : 4), Mathf.Clamp(t, 0, 0.999f), cover * 0.5f);
 
+    /// Dust that shows only where moonlight reaches it.
+    public static Color Mote(float t, float cover = 1) => new(FirstRow + (int)Ramp.Soul + 256 * 7, Mathf.Clamp(t, 0, 0.999f), cover * 0.5f);
+
     float[] buffer = new float[256 * 16];
     int count, lowFrames;
 
