@@ -111,9 +111,10 @@ function arcPts(cx, cy, r, a0, a1, n, zFn = () => 0, rx = 1, ry = 1) {
   });
 }
 
-// Bilateral smoothing of baked light across same-ramp neighbors: keeps form shading, drops per-splat speckle. Also finds
-// how the surface curves at each splat, and how the smoothed light slopes across it (so a band of the stepped ramp
-// crosses a dab where the light does, not around its outline).
+// Smoothing of baked light across same-ramp neighbors: keeps form shading, drops per-splat speckle. Surface splats
+// smooth with neighbors that face their way, loose ones (blades, leaves, strokes) with each other, so a lawn or a crown
+// reads in patches of tone. Also finds how the surface curves at each splat, and how the smoothed light slopes across
+// it (so a tone's edge crosses a splat where the light does, not around its outline).
 function smooth(n, data, rampId, light, normal, radius, curvature, slope) {
   const cell = radius, grid = new Map(), key = (x, y, z) => `${x},${y},${z}`;
   for (let i = 0; i < n; i++) {
@@ -126,20 +127,20 @@ function smooth(n, data, rampId, light, normal, radius, curvature, slope) {
     const cx = Math.floor(x / cell), cy = Math.floor(y / cell), cz = Math.floor(z / cell);
     for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++)
       for (const j of grid.get(key(cx + dx, cy + dy, cz + dz)) || []) {
-        if (j === i || rampId[j] !== rampId[i] || !normal[j]) continue;
+        if (j === i || rampId[j] !== rampId[i] || !normal[j] !== !normal[i]) continue;
         const px = data[j * 16] - x, py = data[j * 16 + 1] - y, pz = data[j * 16 + 2] - z;
         const distance2 = px * px + py * py + pz * pz, d2 = distance2 / (radius * radius);
-        const facing = normal[i][0] * normal[j][0] + normal[i][1] * normal[j][1] + normal[i][2] * normal[j][2];
+        const facing = normal[i] ? normal[i][0] * normal[j][0] + normal[i][1] * normal[j][1] + normal[i][2] * normal[j][2] : 1;
         if (d2 <= 1 && facing >= 0.55) visit(j, px, py, pz, (1 - d2) * facing * facing, distance2);
       }
   };
   const out = light.slice();
   for (let i = 0; i < n; i++) {
-    if (!normal[i]) continue;
     let sum = light[i] * 2, weight = 2, turn = 0, span = 0;
     near(i, (j, px, py, pz, w, distance2) => {
       sum += light[j] * w;
       weight += w;
+      if (!normal[i]) return;
       turn += w * (px * (normal[j][0] - normal[i][0]) + py * (normal[j][1] - normal[i][1]) + pz * (normal[j][2] - normal[i][2]));
       span += w * distance2;
     });
@@ -167,35 +168,6 @@ function smooth(n, data, rampId, light, normal, radius, curvature, slope) {
 function tangents([x, y, z]) {
   const a = 1 / (1 + Math.max(y, -0.9999)), b = -x * z * a;
   return [[1 - x * x * a, -x, b], [b, -z, 1 - z * z * a]];
-}
-
-// Draws a dab back from an edge it overhangs. `off(x, y, z)` is the distance to the sculpture's surface: where it grows
-// along the dab's own plane the surface has ended (a corner, a rim, a tight curve), and a disc left hanging past it
-// scallops the silhouette. The dab is narrowed across the edge and moved inward so it still covers its near side.
-function trim(data, p, normal, off) {
-  const c = [data[p], data[p + 1], data[p + 2]], [u, v] = tangents(normal);
-  const spread = e => [data[p + 4] * e[0] + data[p + 5] * e[1] + data[p + 6] * e[2], data[p + 5] * e[0] + data[p + 8] * e[1] + data[p + 9] * e[2], data[p + 6] * e[0] + data[p + 9] * e[1] + data[p + 10] * e[2]];
-  const away = (e, d) => Math.abs(off(c[0] + e[0] * d, c[1] + e[1] * d, c[2] + e[2] * d));
-  for (let pass = 0; pass < 2; pass++) {
-    let worst = 0, edge, reach, slack;
-    for (let k = 0; k < 8; k++) {
-      const e = u.map((x, i) => x * Math.cos(k * Math.PI / 4) + v[i] * Math.sin(k * Math.PI / 4)), a = spread(e);
-      const r = 1.73 * Math.sqrt(a[0] * e[0] + a[1] * e[1] + a[2] * e[2]), far = away(e, r) / r;
-      if (far > worst) [worst, edge, reach, slack] = [far, e, r, 0.19 * r];
-    }
-    if (worst <= 0.19 || away(edge, 0) > slack) return;
-    // How far the surface runs each way across the edge.
-    const run = e => {
-      let lo = 0, hi = reach;
-      for (let i = 0; i < 4; i++) away(e, (lo + hi) / 2) > slack ? hi = (lo + hi) / 2 : lo = (lo + hi) / 2;
-      return lo;
-    };
-    const fore = run(edge), back = away(edge, -reach) > slack ? run(edge.map(x => -x)) : reach;
-    const a = spread(edge), k = (1 - Math.max((fore + back) / (2 * reach), 0.2) ** 2) / (a[0] * edge[0] + a[1] * edge[1] + a[2] * edge[2]);
-    data[p + 4] -= k * a[0] * a[0]; data[p + 5] -= k * a[0] * a[1]; data[p + 6] -= k * a[0] * a[2];
-    data[p + 8] -= k * a[1] * a[1]; data[p + 9] -= k * a[1] * a[2]; data[p + 10] -= k * a[2] * a[2];
-    for (let i = 0; i < 3; i++) c[i] = data[p + i] += edge[i] * (fore - back) / 2;
-  }
 }
 
 // Surface normal of a splat the sculptor did not report (a leaf, a blade): a flat dab faces along its thin axis, a strand
@@ -306,7 +278,6 @@ function bake(name, res, build, opts = {}) {
       const k = 0.90 / Math.max(1e-15, nx * a + ny * b + nz * c);
       data[p + 4] -= k * a * a; data[p + 5] -= k * a * b; data[p + 6] -= k * a * c;
       data[p + 8] -= k * b * b; data[p + 9] -= k * b * c; data[p + 10] -= k * c * c;
-      trim(data, p, n, s.sdf);
     }
     const xx = Math.sqrt(Math.max(1e-10, data[p + 4]));
     const yx = data[p + 5] / xx;

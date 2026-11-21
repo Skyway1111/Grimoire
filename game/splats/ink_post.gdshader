@@ -2,20 +2,16 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, depth_test_disabled, depth_draw_never, fog_disabled;
 #include "res://splats/project.gdshaderinc"
 
-// Resolve: the picture, and everything between the splats and the eye.
-// The paint view holds each pixel's sum of weighted colors and of weights. Their quotient is the surface: a smooth
-// blend of the Gaussians that overlap there. Where no surface stands, what weight there is fades a splat's edge out.
-// Contours from the front view's depths and normals: thin indigo ink where a form ends against something farther and
-// in concave creases, a cool lip on convex edges and upper rims, contact shadow where forms meet. Then the air: mist
-// lying on the water, haze that every light and the moon's shafts scatter in, heat that bends what is seen through
-// it, a lens that softens what lies far before or behind the focus, and a vignette into the void. Widths are in
-// 1080p pixels.
-uniform sampler2D u_front : filter_nearest, repeat_disable;
-uniform sampler2D u_paint : filter_nearest, repeat_disable;
+// Resolve: everything between the splats and the eye.
+// Contours from depth and from the normals the splats stowed in the color buffer: a pixel of indigo ink where a form
+// ends against something farther and in concave creases, a cool lip on convex edges and upper rims, contact shadow
+// where forms meet. Then the air: mist lying on the water, haze that every light and the moon's shafts scatter in,
+// heat that bends what is seen through it, and a vignette into the void.
+uniform sampler2D screen_tex : hint_screen_texture, filter_nearest;
+uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 uniform vec3 ink = vec3(0.010, 0.009, 0.030);
 uniform vec3 moon = vec3(0.50, 0.68, 1.0);
-uniform int debug = 0; // 1 shows the surface normals, 2 the air alone
-uniform int u_look = 1;
+uniform int debug = 0; // 1 shows the stowed normals, 2 the air alone
 
 uniform vec4 u_light_pos[16]; // xyz = world pos, w = 1 / radius
 uniform vec4 u_light_col[16]; // rgb = linear color, a = intensity
@@ -29,10 +25,8 @@ uniform vec3 u_moon_dir = vec3(-0.6, 0.64, -0.48);
 uniform float u_water = -0.47;
 uniform vec4 u_island = vec4(11.0, 6.5, 0.09, 0.15);
 uniform float u_mist = 1.0;
-uniform vec2 u_focus = vec2(60.0, 16.0); // distance to the focus, span of the view there
 
 const float MIST_DEEP = 0.34; // height over the water at which the mist has thinned to 1/e
-const float FAR = 160.0;     // the camera's far plane
 const int SHAFT_STEPS = 10;
 
 void vertex() {
@@ -48,88 +42,57 @@ float noise(vec2 p) {
 	return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
 }
 
-// The painted color of a pixel.
-vec3 painted(ivec2 pixel) {
-	vec4 sum = texelFetch(u_paint, pixel, 0);
-	return sum.rgb / max(sum.a, 1e-4) * (texelFetch(u_front, pixel, 0).rg == vec2(0.0) ? min(sum.a / 0.3, 1.0) : 1.0);
-}
-
 void fragment() {
 	ivec2 size = ivec2(VIEWPORT_SIZE);
 	ivec2 p = ivec2(FRAGCOORD.xy);
-	int w = max(1, int(VIEWPORT_SIZE.y / 1080.0 + 0.5));
+	float scale = VIEWPORT_SIZE.y / 1080.0; // lengths below were set at 1080 rows
 	mat4 unproject = INV_VIEW_MATRIX * INV_PROJECTION_MATRIX;
-	vec3 forward = -INV_VIEW_MATRIX[2].xyz;
 	#define WORLD(pixel, z) (unproject * vec4((vec2(pixel) + 0.5) / VIEWPORT_SIZE * 2.0 - 1.0, z, 1.0))
-	#define FRONT(pixel) texelFetch(u_front, clamp(pixel, ivec2(0), size - 1), 0)
-	// Distance along the view axis to what stands at a pixel; the far plane where nothing does.
-	#define DEPTH(pixel) (FRONT(pixel).rg == vec2(0.0) ? FAR : unpack_depth(FRONT(pixel).rg))
+	#define DEPTH(pixel) texelFetch(depth_tex, clamp(pixel, ivec2(0), size - 1), 0).r
 
 	// The eye's ray through this pixel.
-	vec4 near = WORLD(p, 1.0), deeper = WORLD(p, 0.5);
-	vec3 origin = near.xyz / near.w, ray = normalize(deeper.xyz / deeper.w - origin);
-	float d = DEPTH(p), reach = (d - dot(origin - INV_VIEW_MATRIX[3].xyz, forward)) / dot(ray, forward);
+	vec4 near = WORLD(p, 1.0), far = WORLD(p, DEPTH(p));
+	vec3 origin = near.xyz / near.w, ray = far.xyz / far.w - origin;
+	float reach = length(ray);
+	ray /= reach;
 
 	// Heat between the eye and the scene bends the view: look up a displaced pixel from here on.
 	vec2 bend = vec2(0.0);
 	for (int i = 0; i < u_heat_count; i++) {
-		vec3 to = u_heat[i].xyz - origin;
-		float along = dot(to, ray), radius = abs(u_heat[i].w), off = length(to - ray * along) / radius;
+		vec3 d = u_heat[i].xyz - origin;
+		float along = dot(d, ray), radius = abs(u_heat[i].w), off = length(d - ray * along) / radius;
 		if (off < 1.0 && reach > along - radius) {
-			float k = (1.0 - off) * (1.0 - off) * u_heat_gain[i], phase = FRAGCOORD.y / float(w) * 0.21 + TIME * 7.0 + float(i) * 1.7;
+			float k = (1.0 - off) * (1.0 - off) * u_heat_gain[i], phase = FRAGCOORD.y / scale * 0.21 + TIME * 7.0 + float(i) * 1.7;
 			bend += u_heat[i].w > 0.0
-				? k * vec2(sin(phase + 2.0 * sin(FRAGCOORD.x / float(w) * 0.13 - TIME * 2.3)), 0.5 * cos(phase * 1.3))
-				: k * 1.8 * normalize(vec2(to.z, -to.x) * mat2(vec2(ray.z, -ray.x), vec2(-ray.x, -ray.z)) + 1e-4) * sin(off * 9.0 - TIME * 5.0);
+				? k * vec2(sin(phase + 2.0 * sin(FRAGCOORD.x / scale * 0.13 - TIME * 2.3)), 0.5 * cos(phase * 1.3))
+				: k * 1.8 * normalize(vec2(d.z, -d.x) * mat2(vec2(ray.z, -ray.x), vec2(-ray.x, -ray.z)) + 1e-4) * sin(off * 9.0 - TIME * 5.0);
 		}
 	}
 	if (dot(bend, bend) > 0.0) {
-		p = clamp(p + ivec2(bend * float(w) * 2.6), ivec2(0), size - 1);
-		near = WORLD(p, 1.0);
-		deeper = WORLD(p, 0.5);
-		origin = near.xyz / near.w;
-		ray = normalize(deeper.xyz / deeper.w - origin);
-		d = DEPTH(p);
-		reach = (d - dot(origin - INV_VIEW_MATRIX[3].xyz, forward)) / dot(ray, forward);
+		p = clamp(p + ivec2(round(bend * max(2.6 * scale, 1.4))), ivec2(0), size - 1);
+		far = WORLD(p, DEPTH(p));
+		ray = far.xyz / far.w - origin;
+		reach = length(ray);
+		ray /= reach;
 	}
 
-	vec4 front = FRONT(p);
-	vec3 col = painted(p);
-	uint code = uint(front.b + 0.5);
+	vec3 col;
+	uint code = unstow(texelFetch(screen_tex, p, 0).rgb, col);
+	float d = dot(ray * reach, -INV_VIEW_MATRIX[2].xyz);
 	vec3 hit = origin + ray * reach;
-	bool surface = front.rg != vec2(0.0);
-	// Depth of field, barely there: the diorama's near and far edges fall a little out of focus.
-	float blur = u_look == 3 ? 0.0 : smoothstep(0.3, 0.8, abs(d - u_focus.x) / u_focus.y) * 1.8 * float(w);
-	if (u_look == 4) {
-		// Kuwahara: of the four quarters around the pixel, keep the mean of the calmest. Paint laid in flat strokes.
-		float calm = 1e9;
-		for (int k = 0; k < 4; k++) {
-			vec3 mean = vec3(0.0), square = vec3(0.0);
-			for (int j = 0; j < 9; j++) {
-				vec3 c = painted(clamp(p + ivec2(j % 3, j / 3) * ivec2(k % 2 == 0 ? -1 : 1, k < 2 ? -1 : 1) * w * 2, ivec2(0), size - 1));
-				mean += c; square += c * c;
-			}
-			mean /= 9.0;
-			float spread = dot(square / 9.0 - mean * mean, vec3(1.0));
-			if (spread < calm) { calm = spread; col = mean; }
-		}
-	} else if (blur > 0.4) {
-		for (int i = 0; i < 8; i++) {
-			float a = float(i) * 0.7854 + ign(FRAGCOORD.xy) * 6.2832;
-			col += painted(clamp(p + ivec2(vec2(cos(a), sin(a)) * blur * (i % 2 == 0 ? 1.0 : 0.55)), ivec2(0), size - 1));
-		}
-		col /= 9.0;
-	}
-	if (u_look == 5) w *= 2;
-	if (surface && code < SOFT && blur < 1.5 * float(w)) {
+	bool surface = DEPTH(p) > 0.0;
+	if (surface && code < SOFT) {
 		vec3 n = code_normal(code);
 		vec2 nv = (mat3(VIEW_MATRIX) * n).xy;
 		float lit = smoothstep(0.7, 1.4, max(col.r, max(col.g, col.b)));
 		float gap = 0.0, lip = 0.0, crease = 0.0, shadow = 0.0;
 		for (int i = 0; i < 4; i++) {
 			ivec2 o = ivec2[4](ivec2(0, -1), ivec2(0, 1), ivec2(-1, 0), ivec2(1, 0))[i];
-			ivec2 q = clamp(p + o * w, ivec2(0), size - 1);
-			uint other = uint(FRONT(q).b + 0.5);
-			float step_ = DEPTH(q) - d;
+			ivec2 q = clamp(p + o, ivec2(0), size - 1);
+			vec3 unused;
+			uint other = unstow(texelFetch(screen_tex, q, 0).rgb, unused);
+			vec4 there = WORLD(q, DEPTH(q));
+			float step_ = dot(there.xyz / there.w - origin, -INV_VIEW_MATRIX[2].xyz) - d;
 			if (step_ > 0.3) {
 				// The form ends here: its top rim catches the moon, its other edges take ink.
 				if (i == 0) lip = max(lip, 0.75);
@@ -145,18 +108,15 @@ void fragment() {
 		// Contact shadow: nearer things close by darken, most where they stand right against this pixel.
 		for (int i = 0; i < 8; i++) {
 			float a = float(i) * 0.7854 + ign(FRAGCOORD.xy) * 0.7854;
-			float nearer = d - DEPTH(p + ivec2(vec2(cos(a), sin(a)) * float(w) * (i % 2 == 0 ? 3.0 : 8.0)));
+			ivec2 q = p + ivec2(round(vec2(cos(a), sin(a)) * max(scale * (i % 2 == 0 ? 3.0 : 8.0), 1.0)));
+			vec4 there = WORLD(q, DEPTH(q));
+			float nearer = d - dot(there.xyz / there.w - origin, -INV_VIEW_MATRIX[2].xyz);
 			shadow += smoothstep(0.03, 0.22, nearer) * (1.0 - smoothstep(0.5, 1.1, nearer)) * (i % 2 == 0 ? 1.0 : 0.6);
 		}
 		col *= 1.0 - 0.075 * shadow * (1.0 - lit);
-		if (u_look == 2 || u_look == 4) gap = crease = lip = 0.0;
-		if (u_look == 5) {
-			// Hatching where the form turns from the light.
-			float dusk = 1.0 - smoothstep(0.02, 0.09, max(col.r, max(col.g, col.b)));
-			col *= 1.0 - 0.6 * dusk * step(0.55, fract((FRAGCOORD.x + FRAGCOORD.y) / float(w * 3)));
-			gap = max(gap, crease);
-		}
-		col = mix(col, ink + col * (u_look == 5 ? 0.0 : 0.3), max(gap, 0.55 * crease) * (1.0 - lit));
+		// Ink outlines a form; a crease inside it is drawn in the form's own color, darker.
+		if (crease > 0.6) col *= 0.5;
+		col = mix(col, ink, step(0.5, gap) * (1.0 - lit));
 		if (gap < 0.05) col += (col * 0.35 + moon * 0.012) * lip * (1.0 - lit);
 		if (debug == 1) col = n * 0.5 + 0.5;
 	}

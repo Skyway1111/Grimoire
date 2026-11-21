@@ -5,7 +5,7 @@ render_mode unshaded, blend_add, cull_disabled, skip_vertex_transform, depth_dra
 // Additive light: COLOR.rgb is the hue, COLOR.a the strength. A soft halo of pure hue around a core that burns hotter than white.
 // The glow is air, not a surface: each pixel shows as much of it as lies between the eye and the scene there, so it
 // wraps what stands inside it instead of cutting across it.
-uniform sampler2D u_front : filter_nearest, repeat_disable;
+uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 varying vec2 kernel;
 varying vec4 light;
 varying flat vec2 span; // the glow's center and extent along the view axis
@@ -22,9 +22,8 @@ void vertex() {
 void fragment() {
 	float d2 = dot(kernel, kernel);
 	if (d2 > 6.0) discard;
-	// (The water's mirror has no front view of its own: there the glow shows whole.)
-	float scene = (CAMERA_VISIBLE_LAYERS & MIRROR_VIEW) != 0u ? 0.0 : unpack_depth(texelFetch(u_front, ivec2(FRAGCOORD.xy), 0).rg);
-	float before = scene > 0.0 ? smoothstep(-1.7, 1.7, (scene - span.x) / max(span.y, 1e-4)) : 1.0;
+	vec4 scene = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, texelFetch(depth_tex, ivec2(FRAGCOORD.xy), 0).r, 1.0);
+	float before = smoothstep(-1.7, 1.7, (-scene.z / scene.w - span.x) / max(span.y, 1e-4));
 	float core = exp(-1.15 * d2), halo = exp(-0.36 * d2);
 	ALBEDO = light.rgb * (0.6 * halo + 2.6 * core * (1.0 + 2.5 * smoothstep(0.28, 0.72, light.a) * core));
 	ALPHA = light.a * (0.28 * halo + 0.72 * core) * (1.0 - smoothstep(4.2, 6.0, d2)) * before;

@@ -32,12 +32,6 @@ public partial class Main : Node
             SplatScene.Debug = int.Parse(args[d + 1]);
             args = args[..d].Concat(args[(d + 2)..]).ToArray();
         }
-        if (System.Array.IndexOf(args, "--look") is int k and >= 0 && k + 1 < args.Length)
-        {
-            SplatScene.Look = int.Parse(args[k + 1]);
-            if (SplatScene.Look == 3) SplatScene.Rows = 300;
-            args = args[..k].Concat(args[(k + 2)..]).ToArray();
-        }
         if (System.Array.IndexOf(args, "--fov") is int f and >= 0 && f + 1 < args.Length)
         {
             SplatScene.Fov = float.Parse(args[f + 1], System.Globalization.CultureInfo.InvariantCulture);

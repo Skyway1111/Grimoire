@@ -400,9 +400,9 @@ public partial class WorldView : SplatScene
                     I(goal ? Ramp.Astral : Ramp.Rift, 0.9f - 0.4f * k, 2 * Mathf.Sin(k * Mathf.Pi)));
             }
         }
-        Motes(new Aabb(new Vector3(-1, 0.1f, -1), new Vector3(level.W + 2, 3.2f, level.H + 2)), clock, 320);
+        Motes(new Aabb(new Vector3(-1, 0.1f, -1), new Vector3(level.W + 2, 3.2f, level.H + 2)), clock, 110);
         // Fireflies over the marsh.
-        for (int i = 0; i < 64; i++)
+        for (int i = 0; i < 28; i++)
         {
             var p = new Vector3(H(i, 8, 2) * level.W, 0.25f + H(i, 4, 2) * 1.4f, H(i, 6, 3) * level.H);
             float a = i * 2.399f + clock * 0.65f, blink = Mathf.Max(0, Mathf.Sin(a));

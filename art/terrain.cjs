@@ -12,7 +12,7 @@ const tuft  = { ...turf, blade: { h: 0.05, w: 0.011 } };
 const sprig = { ...turf, blade: { h: 0.045, w: 0.012 } };
 const lichen = finish('velvet', material(0x08121c, 0x10262a, 0x1b3d3a, 0x2d594a, 0x4a785a, 0x74a074));
 const inlay = glow(0x3a2a14, 0x6e5220, 0xa8842e, 0xd8b84c);
-const toned = (m, d) => ({ ...m, mod: (x, y, z) => d + 0.05 * Math.sin(31 * x + 17 * z) });
+const toned = (m, d) => ({ ...m, mod: () => d });
 
 for (let v = 0; v < 5; v++) {
   // Flagstones: a jittered 3x3 of worn slabs, some merged into long stones, each its own tone and tilt; moss in the seams.
@@ -23,7 +23,7 @@ for (let v = 0; v < 5; v++) {
       const shift = (b.R() - 0.5) * 0.12, xs = [-0.5, -0.17 + shift, 0.17 + shift, 0.5];
       for (let i = 0; i < 3; i++) {
         const wide = i < 2 && b.R() < 0.28, x0 = xs[i], x1 = xs[wide ? ++i + 1 : i + 1];
-        const worn = b.R(), mat = toned(worn < 0.22 ? flagB : flag, (b.R() - 0.5) * 0.24 + 0.05);
+        const worn = b.R(), mat = toned(worn < 0.14 ? flagB : flag, (b.R() - 0.5) * 0.1 + 0.05);
         s.box([(x0 + x1) / 2, -0.05 + b.R() * 0.022, (cut[j] + cut[j + 1]) / 2], [(x1 - x0) / 2 - 0.014, 0.05, (cut[j + 1] - cut[j]) / 2 - 0.014], mat,
           { bump: [0.006, 14], rd: 0.028, ax: [[1, 0, (b.R() - 0.5) * 0.05], [0, 1, 0], [0, 0, 1]] });
         if (worn > 0.86) s.ball([x0 + 0.03, -0.004, cut[j] + 0.03], [0.07, 0.012, 0.05], lichen, { res: 0.03 });
