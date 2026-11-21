@@ -23,6 +23,9 @@ public partial class WorldView : SplatScene
     readonly Dictionary<string, int> propCursors = [];
 
     int[] pads = [], gates = [];
+    byte[] surfaceData = [];
+    Image surfaceImage = null!;
+    ImageTexture surfaceMap = null!;
     int splashes;
     float clock, rumble, lastBeam;
     bool primed;
@@ -32,6 +35,10 @@ public partial class WorldView : SplatScene
     public new void Load(Level lv)
     {
         base.Load(lv);
+        surfaceData = new byte[lv.Map.Length];
+        surfaceImage = Image.CreateFromData(lv.W, lv.H, false, Image.Format.R8, surfaceData);
+        surfaceMap = ImageTexture.CreateFromImage(surfaceImage);
+        BindSurfaceMap(surfaceMap);
         propPools.Clear();
         propCursors.Clear();
         pads = Enumerable.Range(0, lv.Map.Length).Where(t => lv.Map[t] == Terrain.Pad).ToArray();
@@ -211,28 +218,19 @@ public partial class WorldView : SplatScene
         FlushEffects();
     }
 
-    // Tile states lie in the ground, not on it: water pools between the flagstones and mirrors the lights, ice sheets
-    // over them, scorch stains them. Each is a patch of lit dabs with its ramp's finish, plus what moves on it.
+    // One byte per tile drives the varnish on the road splats. Only the cracks, drops and sparks need fresh geometry.
     void Surfaces()
     {
+        bool changed = false;
         for (int t = 0; t < level.Map.Length; t++)
         {
             var s = World?.Surf[t] ?? (level.Map[t] == Terrain.Spring ? Surface.Wet : Surface.Dry);
-            if (s == Surface.Dry) continue;
             int left = World?.SurfT[t] ?? 0;
             float cover = left > 0 ? Mathf.Min(2, 0.3f + left / 14f) : 2, time = GameClock, full = Mathf.Min(1, cover);
-            var (ramp, sky, lift) = s switch {
-                Surface.Wet => (Ramp.Water, 0.2f, 0.02f), Surface.Ice => (Ramp.Ice, 0.5f, 0.03f),
-                Surface.Ember => (Ramp.Smoke, 0.1f, 0.016f), _ => (Ramp.Mire, 0.22f, 0.02f) };
-            var c = Tile(t) + Up(lift);
-            for (int q = 0; q < 9; q++)
-            {
-                var o = new Vector3(q % 3 - 1 + H(t, q, 31) - 0.5f, 0, q / 3 - 1 + H(t, q, 37) - 0.5f) * 0.3f;
-                float wob = s is Surface.Wet or Surface.Mire ? 0.01f * Mathf.Sin(time * 1.7f + t + q * 1.9f) : 0;
-                float r = (0.19f + 0.05f * H(t, q, 41) + wob) * full;
-                ink.Ellipsoid(c + o + Up(0.004f * H(t, q, 43)), new Vector3(r, 0.006f, r), SplatLight.Lit(ramp, sky + 0.08f * H(t, q, 45)));
-            }
-            var top = c + Up(0.014f);
+            byte state = s == Surface.Dry ? (byte)0 : (byte)((int)s * 32 + Mathf.RoundToInt(31 * full));
+            if (surfaceData[t] != state) { surfaceData[t] = state; changed = true; }
+            if (s == Surface.Dry) continue;
+            var top = Tile(t) + Up(0.032f);
             switch (s)
             {
                 case Surface.Wet:
@@ -240,7 +238,7 @@ public partial class WorldView : SplatScene
                     for (int i = 0; i < 2; i++)
                     {
                         float k = Mathf.PosMod(time * 0.45f + H(t, i, 5), 1);
-                        Ring(top + new Vector3(H(t, i, 7) - 0.5f, 0, H(t, i, 9) - 0.5f) * 0.6f, 0.03f + 0.16f * k, 0.004f, I(ramp, 0.8f, 1.4f * (1 - k) * full), 10);
+                        Ring(top + new Vector3(H(t, i, 7) - 0.5f, 0, H(t, i, 9) - 0.5f) * 0.6f, 0.03f + 0.16f * k, 0.004f, I(Ramp.Water, 0.8f, 1.4f * (1 - k) * full), 10);
                     }
                     break;
                 case Surface.Ice:
@@ -271,10 +269,15 @@ public partial class WorldView : SplatScene
                     {
                         float k = Mathf.PosMod(time * (0.5f + 0.3f * H(t, i, 3)) + H(t, i, 5), 1);
                         var g = top + new Vector3(H(t, i, 7) - 0.5f, 0, H(t, i, 9) - 0.5f) * 0.7f;
-                        ink.Dot(g, 0.012f + 0.03f * k, I(k > 0.9f ? Ramp.Blight : ramp, k > 0.9f ? 0.95f : 0.55f + 0.3f * k, cover));
+                        ink.Dot(g, 0.012f + 0.03f * k, I(k > 0.9f ? Ramp.Blight : Ramp.Mire, k > 0.9f ? 0.95f : 0.55f + 0.3f * k, cover));
                     }
                     break;
             }
+        }
+        if (changed)
+        {
+            surfaceImage.SetData(level.W, level.H, false, Image.Format.R8, surfaceData);
+            surfaceMap.Update(surfaceImage);
         }
     }
 

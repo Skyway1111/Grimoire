@@ -33,7 +33,7 @@ public partial class SplatLight : MultiMeshInstance3D
     ];
     public static int FirstRow;
 
-    /// Solid-batch color: ramp position t (0 dark .. 1 hottest); cover 1 is opaque, below 1 stipples, 2 hardens the rim.
+    /// Solid-batch color. Ramp position t runs from dark to hot. Cover below 1 shrinks the footprint.
     public static Color Ink(Ramp ramp, float t, float cover = 1) =>
         new(FirstRow + (int)ramp + 256 * (ramp is Ramp.Smoke or Ramp.Steam ? 5 : ramp is Ramp.Shade or Ramp.Water or Ramp.Mire or Ramp.Ice ? 6 : 4), Mathf.Clamp(t, 0, 0.999f), cover * 0.5f);
 

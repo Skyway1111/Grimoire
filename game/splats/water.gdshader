@@ -96,7 +96,9 @@ void fragment() {
 	}
 
 	// The mirrored world, pushed about by the slope; where it shows nothing, the night sky.
-	vec2 push = (mat3(VIEW_MATRIX) * vec3(slope.x, 0.0, slope.y)).xy * vec2(0.5, -0.5) * abs(PROJECTION_MATRIX[1][1]) * 2.2;
+	vec2 tilt = (mat3(VIEW_MATRIX) * vec3(slope.x, 0.0, slope.y)).xy;
+	float view_depth = PROJECTION_MATRIX[3][3] == 0.0 ? max(-VERTEX.z, 0.5) : 1.0;
+	vec2 push = tilt * vec2(PROJECTION_MATRIX[0][0], -PROJECTION_MATRIX[1][1]) * (0.64 / view_depth);
 	vec3 seen = texture(mirror, vec2(SCREEN_UV.x, 1.0 - SCREEN_UV.y) + push).rgb;
 	vec3 up = reflect(-eye, n);
 	vec3 sky = mix(vec3(0.030, 0.075, 0.105), vec3(0.008, 0.014, 0.036), clamp(up.y * 1.4, 0.0, 1.0));

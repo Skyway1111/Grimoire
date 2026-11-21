@@ -49,12 +49,15 @@ for (let v = 0; v < 5; v++) {
   });
 }
 
-// Kerb: three rounded border stones, the middle one proud, moss creeping up from the lawn side.
-bake('kerb', 0.036, (s, b) => {
-  for (let i = 0; i < 3; i++)
-    s.box([(i - 1) * 0.333, -0.03 + b.R() * 0.024, (b.R() - 0.5) * 0.03], [0.156, 0.066, 0.064], toned(i === 1 ? flagB : flag, 0.12 + (b.R() - 0.5) * 0.2), { bump: [0.008, 12], rd: 0.034 });
-  s.ball([-0.2, 0.0, 0.05], [0.12, 0.03, 0.03], lichen, { res: 0.03 });
-  s.ball([0.24, -0.02, 0.06], [0.08, 0.02, 0.03], sprig, { res: 0.024 });
+// Split slate edging with a chipped corner and a lichen seam.
+bake('kerb', 0.023, (s, b) => {
+  const cuts = [-0.50, -0.095, 0.112, 0.50];
+  for (let i = 0; i < 3; i++) {
+    const a = cuts[i]+0.005, e = cuts[i+1]-0.005, z = 0.063+b.R()*0.014;
+    s.extrude([[[a,-0.061],[e-0.019,-0.056],[e,-0.031],[e,z-0.028],[e-0.038,z],[a+0.013,z-0.007],[a,0.011]]],
+      [0,-0.029+b.R()*0.015,0], 0.115, toned(i === 1 ? flagB : flag, 0.03+(b.R()-0.5)*0.12), { ax: upright, rd: 0.006, bump: [0.0035,19] });
+  }
+  s.ball([-0.094,-0.001,0.046], [0.034,0.021,0.041], lichen, { res: 0.014 });
   s.pre = (_, y) => y > -0.08;
 });
 

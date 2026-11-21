@@ -14,6 +14,7 @@ const KIND = { solid: 0, foliage: 1, loose: 2, glow: 3 }; // loose: no surface n
 const FINISH = {
   stone:   [0.10, 0.30, 0, 0.12, 0, 0, 0, 0],
   marble:  [0.30, 0.55, 0, 0.30, 0, 0.15, 0, 0],
+  nacre:   [0.74, 0.72, 0.12, 0.65, 0.18, 0.48, 0.32, 0],
   wet:     [0.55, 0.72, 0, 0.60, 0, 0, 0, 0],       // rain-slick: sheen at grazing angles, tight highlights
   iron:    [0.65, 0.50, 0.75, 0.20, 0, 0, 0.6, 0],  // forged: highlight drawn out along the grain
   steel:   [0.80, 0.68, 0.15, 0.40, 0, 0, 0.8, 0],
@@ -114,7 +115,7 @@ function arcPts(cx, cy, r, a0, a1, n, zFn = () => 0, rx = 1, ry = 1) {
 }
 
 // Bilateral smoothing of baked light across same-ramp neighbors: keeps form shading, drops per-splat speckle.
-function smooth(n, data, rampId, light, normal, radius) {
+function smooth(n, data, rampId, light, normal, radius, curvature) {
   const cell = radius, grid = new Map(), key = (x, y, z) => `${x},${y},${z}`;
   for (let i = 0; i < n; i++) {
     const k = key(Math.floor(data[i * 16] / cell), Math.floor(data[i * 16 + 1] / cell), Math.floor(data[i * 16 + 2] / cell));
@@ -125,18 +126,22 @@ function smooth(n, data, rampId, light, normal, radius) {
     if (!normal[i]) continue;
     const x = data[i * 16], y = data[i * 16 + 1], z = data[i * 16 + 2];
     const cx = Math.floor(x / cell), cy = Math.floor(y / cell), cz = Math.floor(z / cell);
-    let sum = light[i] * 2, weight = 2;
+    let sum = light[i] * 2, weight = 2, turn = 0, span = 0;
     for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++)
       for (const j of grid.get(key(cx + dx, cy + dy, cz + dz)) || []) {
         if (j === i || rampId[j] !== rampId[i] || !normal[j]) continue;
-        const d2 = ((data[j * 16] - x) ** 2 + (data[j * 16 + 1] - y) ** 2 + (data[j * 16 + 2] - z) ** 2) / (radius * radius);
+        const px = data[j * 16] - x, py = data[j * 16 + 1] - y, pz = data[j * 16 + 2] - z;
+        const distance2 = px * px + py * py + pz * pz, d2 = distance2 / (radius * radius);
         const facing = normal[i][0] * normal[j][0] + normal[i][1] * normal[j][1] + normal[i][2] * normal[j][2];
         if (d2 > 1 || facing < 0.55) continue;
         const w = (1 - d2) * facing * facing;
         sum += light[j] * w;
         weight += w;
+        turn += w * (px * (normal[j][0] - normal[i][0]) + py * (normal[j][1] - normal[i][1]) + pz * (normal[j][2] - normal[i][2]));
+        span += w * distance2;
       }
     out[i] = sum / weight;
+    curvature[i] = span > 1e-8 ? turn / span : 0;
   }
   return out;
 }
@@ -180,24 +185,26 @@ function bake(name, res, build, opts = {}) {
     aoK: opts.aoK ?? 1.38,
   });
   const taps = [];
-  s.tap = (r, t, nx, ny, nz) => { taps[builder.count()] = [r, t, nx, ny, nz]; };
+  s.tap = (r, t, nx, ny, nz) => { taps[builder.count()] = { ramp: r, light: t, normal: [nx, ny, nz] }; };
   build(s, builder);
   s.bake();
   const { count, data } = builder.finish();
   indexPalette();
-  const rampId = new Uint8Array(count), light = new Float32Array(count), normal = [], faces = [];
+  const rampId = new Uint8Array(count), light = new Float32Array(count), hasSky = new Uint8Array(count), faces = [];
+  let litCount = 0;
   for (let i = 0; i < count; i++) {
     const index = colorIndex.get(data[i * 16 + 7]);
     if (index === undefined) throw Error(`${name}: splat color outside the palette`);
-    const tap = taps[i], tapped = tap && rampOf.has(tap[0]) && tap[0].includes(index);
+    const tap = taps[i], tapped = tap && rampOf.has(tap.ramp) && tap.ramp.includes(index);
     rampId[i] = paletteRamp[index];
     // A leaf or blade the sculptor toned itself keeps that tone as its share of sky light.
-    light[i] = tapped ? Math.min(0.999, Math.max(0, tap[1]))
+    light[i] = tapped ? Math.min(0.999, Math.max(0, tap.light))
       : (ramps[rampId[i]].kind === KIND.glow ? 1 : 0.6) * (paletteStop[index] + 0.5) / ramps[rampId[i]].list.length;
-    normal[i] = tapped ? [tap[2], tap[3], tap[4]] : null;
-    faces[i] = tap ? [tap[2], tap[3], tap[4]] : null;
+    if (tapped) { hasSky[i] = 1; litCount++; }
+    faces[i] = tap?.normal;
   }
-  const lit = opts.smooth === 0 ? light : smooth(count, data, rampId, light, normal, res * (opts.smooth ?? 1.7));
+  const curvature = new Float32Array(count);
+  const lit = opts.smooth === 0 ? light : smooth(count, data, rampId, light, faces, res * (opts.smooth ?? 1.7), curvature);
   const key = Buffer.from(name, 'ascii');
   const record = Buffer.alloc(1 + key.length + 4 + count * 44);
   record[0] = key.length;
@@ -206,6 +213,19 @@ function bake(name, res, build, opts = {}) {
   let offset = 5 + key.length;
   for (let i = 0; i < count; i++) {
     const p = i * 16;
+    const { kind } = ramps[rampId[i]];
+    const blade = kind === KIND.solid && (data[p + 11] & 15) === 11;
+    const n = faces[i] ?? looseNormal(data[p + 4], data[p + 5], data[p + 6], data[p + 8], data[p + 9], data[p + 10]);
+    // Keep the sampled tangent footprint. Thick surfels let edge colors stick through the adjacent face.
+    if (faces[i] && !blade) {
+      const [nx, ny, nz] = n;
+      const a = data[p + 4] * nx + data[p + 5] * ny + data[p + 6] * nz;
+      const b = data[p + 5] * nx + data[p + 8] * ny + data[p + 9] * nz;
+      const c = data[p + 6] * nx + data[p + 9] * ny + data[p + 10] * nz;
+      const k = 0.90 / Math.max(1e-15, nx * a + ny * b + nz * c);
+      data[p + 4] -= k * a * a; data[p + 5] -= k * a * b; data[p + 6] -= k * a * c;
+      data[p + 8] -= k * b * b; data[p + 9] -= k * b * c; data[p + 10] -= k * c * c;
+    }
     const xx = Math.sqrt(Math.max(1e-10, data[p + 4]));
     const yx = data[p + 5] / xx;
     const zx = data[p + 6] / xx;
@@ -217,19 +237,21 @@ function bake(name, res, build, opts = {}) {
       record.writeFloatLE(f, offset);
       offset += 4;
     }
-    const { kind } = ramps[rampId[i]];
-    const blade = kind === KIND.solid && (data[p + 11] & 15) === 11;
-    const n = faces[i] ?? looseNormal(data[p + 4], data[p + 5], data[p + 6], data[p + 8], data[p + 9], data[p + 10]);
     // How much of the open sky's light reached it: creases and undersides take less of every later light too.
-    const open = normal[i] ? Math.min(1, lit[i] / (s.amb + s.sky * (0.5 + 0.5 * n[1]))) : 1;
+    const open = hasSky[i] ? Math.min(1, lit[i] / (s.amb + s.sky * (0.5 + 0.5 * n[1]))) : 1;
     record[offset++] = rampId[i];
     record[offset++] = Math.round(lit[i] * 255);
     record[offset++] = kind === KIND.glow ? kind : blade ? KIND.foliage : faces[i] ? KIND.solid : KIND.loose;
     record[offset++] = Math.round(open * 255);
-    for (const v of n) record.writeInt8(Math.round(Math.max(-1, Math.min(1, v)) * 127), offset++);
-    offset++;
+    const l1 = Math.abs(n[0]) + Math.abs(n[1]) + Math.abs(n[2]);
+    const ox = n[0] / l1, oz = n[2] / l1;
+    for (const v of n[1] >= 0 ? [ox, oz] : [(1 - Math.abs(oz)) * (ox < 0 ? -1 : 1), (1 - Math.abs(ox)) * (oz < 0 ? -1 : 1)])
+      record.writeInt8(Math.round(v * 127), offset++);
+    const footprint = Math.sqrt((data[p + 4] + data[p + 8] + data[p + 10]) / 2);
+    record.writeInt8(Math.round(127 * Math.max(-1, Math.min(1, curvature[i] * footprint))), offset++);
+    offset++; // reserved
   }
-  console.log(`${name.padEnd(14)} ${count.toLocaleString().padStart(7)} splats, ${Math.round(100 * normal.filter(Boolean).length / count)}% lit`);
+  console.log(`${name.padEnd(14)} ${count.toLocaleString().padStart(7)} splats, ${Math.round(100 * litCount / count)}% lit`);
   archive.push(record);
 }
 
@@ -241,7 +263,7 @@ function block(s, center, half, mat = slate, options = {}) {
 const kit = { K, bake, block, material, metal, glow, finish, TAU, upright, rotX, rotY, rotZ, mul3, arcPts, slate, darkStone, road, soil, moss, pine, canopy, vesperLeaf, bark, darkIron, silver, bronze, obsidian, gold, ghost, moon, ember, toxic, crimson, bone, blue, enamel, dark };
 for (const part of ['terrain', 'flora', 'landmarks', 'towers', 'actors']) require(`./${part}.cjs`)(kit);
 
-const header = [Buffer.from('INK3'), Buffer.from([ramps.length])];
+const header = [Buffer.from('INK4'), Buffer.from([ramps.length])];
 for (const { finish, list } of ramps)
   header.push(Buffer.from([list.length, ...FINISH[finish].map(v => Math.round(v * 255)), ...list.flatMap(h => [h >> 16, (h >> 8) & 255, h & 255])]));
 writeFileSync(process.env.INK_OUT || join(__dirname, '../game/splats/catalog.splat'), gzipSync(Buffer.concat([...header, ...archive]), { level: 9 }));

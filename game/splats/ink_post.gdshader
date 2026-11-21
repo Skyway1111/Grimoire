@@ -138,7 +138,11 @@ void fragment() {
 	if (u_mist > 0.0) {
 		float top = u_water + 3.2;
 		// (A ray that skims the water runs on to the far plane: the air it counts ends 40 past where it enters.)
-		float enter = ray.y < -1e-4 ? clamp((top - origin.y) / ray.y, 0.0, reach) : 0.0, span = min(reach - enter, 40.0);
+		float enter = origin.y > top ? (ray.y < -1e-4 ? clamp((top - origin.y) / ray.y, 0.0, reach) : reach) : 0.0;
+		float exit_air = ray.y > 1e-4 ? clamp((top - origin.y) / ray.y, 0.0, reach) : reach;
+		// The fog bank ends at the water even on rays that miss the finite water mesh.
+		if (ray.y < -1e-4) exit_air = min(exit_air, max(0.0, (u_water - origin.y) / ray.y));
+		float span = clamp(exit_air - enter, 0.0, 40.0);
 		vec3 from = origin + ray * enter;
 		vec3 end = from + ray * span;
 		float ea = exp(-(from.y - u_water) / MIST_DEEP), eb = exp(-max(end.y - u_water, 0.0) / MIST_DEEP), fall = end.y - from.y;
@@ -169,7 +173,7 @@ void fragment() {
 			vec3 to = u_light_pos[i].xyz - origin;
 			float along = dot(to, ray), radius = 0.9 / u_light_pos[i].w, off2 = dot(to, to) - along * along;
 			if (off2 < radius * radius) {
-				float off = sqrt(off2 + 0.006), window = 1.0 - off2 / (radius * radius);
+				float off = sqrt(max(off2, 0.0) + 0.006), window = 1.0 - off2 / (radius * radius);
 				float glow = (atan((reach - along) / off) - atan(-along / off)) / off;
 				float damp = 0.35 + exp(-max(u_light_pos[i].y - u_water, 0.0) / 0.9);
 				glows += u_light_col[i].rgb * (u_light_col[i].a * glow * window * window * damp * 0.0085 * u_mist);

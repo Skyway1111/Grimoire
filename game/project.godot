@@ -31,5 +31,5 @@ project/assembly_name="Game"
 [rendering]
 
 textures/canvas_textures/default_texture_filter=0
-driver/depth_prepass/enable=false
+driver/depth_prepass/enable=true
 environment/defaults/default_clear_color=Color(0.039, 0.055, 0.09, 1)

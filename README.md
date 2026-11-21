@@ -39,11 +39,15 @@ godot --path game -- --autoplay 1-1 "key:G;tap:882,194;at:300,330"       # also 
 
 ## Splat art
 
-Everything in the 3D view is Gaussian splats, drawn opaque with depth at up to 2160 rows through AgX. Each splat stores its material ramp, sky light, openness and surface normal from the bake; `gaussian.gdshader` lights it per splat with the moon, lanterns and up to 16 spell lights, walks it along its ramp, and adds what its ramp's finish allows (`FINISH` in `bake.cjs`: forged iron, gilt, wet stone, velvet, crystal...). Only light sources exceed the glow threshold.
+Terrain, sculptures, and actors use depth-writing Gaussian splats. The water and recessed portal irises use 3D meshes. The main view renders up to 2160 rows through AgX.
 
-One world, three views: the main camera, a mirror camera under the water plane (what `water.gdshader` reflects), and the moon's depth of whatever moves. Moon shadows on the land are cast once per map on the CPU. Splats stow their normal in the low bits of the color buffer; `ink_post.gdshader` reads it back for contours and adds mist, light scattering, moon shafts, heat shimmer and depth of field. Terrain is drawn in culled 4×4-tile chunks.
+`art/bake.cjs` stores each splat's ramp, sky light, openness, octahedral normal, and curvature in the INK4 catalog. The loader also reads INK3. `gaussian.gdshader` uses curvature to vary the normal across a splat. The moon, lanterns, and up to 16 spell lights illuminate each material according to its `FINISH`. A tile texture applies water, rime, scorch, and mire directly to the flagstones.
 
-Everything that moves is splats too, rebuilt each frame in three `SplatLight` batches: `ink` (particles through the same shader as the world: `Ink` unlit, `Lit` taking the scene's light), `light` (additive glow), and `shade` (multiplied shadow). Effect ramps live in `SplatLight.Ramps`.
+The mirror camera sits below the water and draws the above-water scene for `water.gdshader`. The moon camera tracks moving shadows. The CPU casts static moon shadows once per map. `ink_post.gdshader` reads normals from the low bits of the color buffer for contours and adds mist, light scattering, shafts, heat shimmer, and depth of field.
+
+The battlefield culls terrain in 4×4-tile chunks. The wide view merges nearby splats with matching materials and similar normals. Paving and emissive details keep their original samples. Zooming in restores the full sculptures.
+
+`SplatLight` batches moving particles each frame. The `ink` batch draws unlit and scene-lit splats, `light` adds glow, and `shade` multiplies shadows. Effect ramps live in `SplatLight.Ramps`.
 
 Sculptures live in `art/`: `terrain`, `flora`, `landmarks`, `towers`, and `actors`, with shared ramps and the baker in `bake.cjs`. The game reads `game/splats/catalog.splat` at startup, so a re-bake needs no C# build. Exports must include `*.splat` as a non-resource file.
 

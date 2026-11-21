@@ -3,7 +3,7 @@ module.exports = ({ finish, bake, material, glow, TAU, upright, rotX, rotY, rotZ
 const teal   = finish('leaf', material(0x071a24, 0x0e383c, 0x1a5a52, 0x2c8268, 0x4eaa7e, 0x84d094, 0xc0f0ac));
 const fir    = finish('leaf', material(0x051610, 0x0a2e24, 0x134a38, 0x1f6a4c, 0x34905e, 0x60b470, 0xa2d88c));
 const spruce = finish('leaf', material(0x05121c, 0x0a2a38, 0x124654, 0x1e6670, 0x34888c, 0x5cb0a8, 0x9cd8c8));
-const violet = finish('leaf', material(0x140f2e, 0x2a2058, 0x483684, 0x6e54ae, 0x9a7cd2, 0xc4a4ec, 0xecd2fa));
+const violet = finish('leaf', material(0x100f20, 0x211e39, 0x383653, 0x585474, 0x86799b, 0xb8a4c4, 0xe2d2e1));
 const rust   = finish('leaf', material(0x1c0a0e, 0x461610, 0x7c2a12, 0xb04618, 0xdc6e22, 0xf4a240, 0xffd87a));
 const wood   = material(0x140f18, 0x281c24, 0x432e30, 0x64483e, 0x8c6a52, 0xb8966e);
 const birch  = material(0x16142a, 0x2a2846, 0x45446a, 0x6a6a90, 0x9897b4, 0xc8c6d8);
@@ -36,6 +36,7 @@ function leaf(mat, tone, p, n, e, l, w, sway = WIND, thick = Math.min(l, w) * 0.
   e = [e[0] - n[0] * d, e[1] - n[1] * d, e[2] - n[2] * d];
   if (Math.hypot(e[0], e[1], e[2]) < 1e-4) e = cross(n, Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]);
   const r = mat.r, k = Math.max(0, Math.min(r.length - 1, Math.floor(tone * r.length)));
+  S.tap(r, tone * 0.6, ...n);
   B.dab(p[0], p[1], p[2], n, norm(e), l, w, thick, B.P[r[k]], 3, sway);
 }
 

@@ -470,10 +470,10 @@ bake('wisp', 0.024, s => {
     const wing = (loop, U, V, c, spot, sr) => {
       const W = [U[1] * V[2] - U[2] * V[1], U[2] * V[0] - U[0] * V[2], U[0] * V[1] - U[1] * V[0]];
       const uv = (x, y, z) => { const d = [x - c[0], y - c[1], z - c[2]]; return [d[0] * U[0] + d[1] * U[1] + d[2] * U[2], d[0] * V[0] + d[1] * V[1] + d[2] * V[2]]; };
-      const mat = paint({ ...veil, b: 0.12 }, halo, (x, y, z) => {
+      const mat = paint({ ...vow, b: -0.08 }, veil, (x, y, z) => {
         const [u, v] = uv(x, y, z);
         const e = Math.hypot(u - spot[0], v - spot[1]) / sr;
-        return e < 0.5 || (e > 0.95 && e < 1.4) ? ghost : sdPoly(loop, u, v) > -0.02;
+        return e < 0.34 || (e > 0.99 && e < 1.19) ? ghost : sdPoly(loop, u, v) > -0.025;
       });
       s.puff([loop], c, 0.028, mat, { ax: [U, V, W], width: 0.02 });
     };

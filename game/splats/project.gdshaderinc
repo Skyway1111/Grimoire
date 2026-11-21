@@ -1,32 +1,21 @@
-// 3D Gaussian covariance projection with exact depth on the ellipsoid's silhouette plane, as seen along the ray from
-// the eye through its center (the view axis when orthographic), so a perspective camera gets the local affine
-// (Jacobian) footprint. Returns the view-space corner for kernel coordinate uv (in sigmas), the plane's normal, and the
-// footprint's mean radius in pixels. Each screen axis is widened to at least min_px (the EWA low-pass), so a splat
-// thinner than a pixel neither sparkles nor drops out as the camera moves.
-vec3 project_splat(mat4 modelview, mat4 projection, vec2 viewport, vec2 uv, float min_px, out vec3 normal, out float pixels) {
+// Project covariance through the perspective divide, then convolve with a pixel before factoring.
+// Depth is the conditional mean on this footprint, including the low-pass at grazing angles.
+vec3 project_splat(mat4 modelview, mat4 projection, vec2 viewport, vec2 uv, float min_px, out float pixels) {
 	vec3 center = modelview[3].xyz;
 	bool perspective = projection[3][3] == 0.0;
-	vec3 back = perspective ? normalize(-center) : vec3(0.0, 0.0, 1.0);
-	vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), back));
-	mat3 frame = mat3(right, cross(back, right), back);
-	mat3 axes = transpose(frame) * mat3(modelview);
-	vec3 x = vec3(axes[0].x, axes[1].x, axes[2].x);
-	vec3 y = vec3(axes[0].y, axes[1].y, axes[2].y);
-	vec3 z = vec3(axes[0].z, axes[1].z, axes[2].z);
-	float xx = sqrt(max(dot(x, x), 1e-10));
-	vec3 u = x / xx;
-	float yx = dot(y, u);
-	vec3 v = y - u * yx;
-	float yy = sqrt(max(dot(v, v), 1e-10));
-	vec3 major = vec3(xx, yx, dot(z, u));
-	vec3 minor = vec3(0.0, yy, dot(z, v) / yy);
-	normal = frame * normalize(cross(major, minor));
-	float px = 0.5 * abs(projection[1][1]) * viewport.y / (perspective ? max(-center.z, 1e-3) : 1.0); // pixels per view unit
-	float s = min_px / px;
-	pixels = 0.5 * (xx + yy) * px;
-	major *= sqrt(1.0 + s * s / dot(major.xy, major.xy));
-	minor *= sqrt(1.0 + s * s / (yy * yy));
-	return center + frame * (major * uv.x + minor * uv.y);
+	float depth = max(-center.z, 1e-3);
+	vec2 slope = perspective ? -center.xy / depth : vec2(0.0);
+	mat3 rows = transpose(mat3(modelview));
+	vec3 z = rows[2], x = rows[0] - slope.x * z, y = rows[1] - slope.y * z;
+	float px = 0.5 * abs(projection[1][1]) * viewport.y / (perspective ? depth : 1.0);
+	float sigma = min_px / px;
+	float xx = dot(x, x), yy = dot(y, y);
+	pixels = sqrt(0.5 * (xx + yy)) * px;
+	float ax = sqrt(max(xx + sigma * sigma, 1e-12)), ay = dot(x, y) / ax;
+	float by = sqrt(max(yy + sigma * sigma - ay * ay, 1e-12));
+	float az = dot(x, z) / ax, bz = (dot(y, z) - ay * az) / by;
+	float dz = dot(uv, vec2(az, bz));
+	return center + vec3(vec2(ax * uv.x, ay * uv.x + by * uv.y) + slope * dz, dz);
 }
 
 // Interleaved gradient noise: a per-pixel threshold with no visible structure at native resolution.

@@ -82,7 +82,9 @@ function runes(s, n, f, h, R, mat = rune, v = 0.6) {
   }
 }
 const runeRow = (s, a, b, n, h, R, mat, v) => {
-  const d = b.map((q, k) => q - a[k]), l = Math.hypot(...d), u = d.map(q => q / l);
+  const d = b.map((q, k) => q - a[k]);
+  const horizontal = Math.hypot(d[0], d[2]);
+  const u = horizontal > 0.001 ? [d[0] / horizontal, 0, d[2] / horizontal] : X;
   runes(s, n, i => [a.map((q, k) => q + d[k] * (i + 0.5) / n), u, Y], h, R, mat, v);
 };
 
@@ -140,6 +142,7 @@ function turned(s, F, o) {
   const P = v => o.map((q, k) => q + F[0][k] * v[0] + F[1][k] * v[1] + F[2][k] * v[2]);
   const A = opt => ({ ...opt, ax: (opt?.ax || [X, Y, Z]).map(r => [0, 1, 2].map(k => F[0][k] * r[0] + F[1][k] * r[1] + F[2][k] * r[2])) });
   const t = { res: s.res, grp: s.grp };
+  t.solid = (c, r, field, sample, m, opt) => s.solid(P(c), r, field, sample, m, A(opt));
   for (const f of ['ball', 'box', 'torus']) t[f] = (c, r, m, opt) => s[f](P(c), r, m, A(opt));
   t.lathe = (c, h, rf, m, opt) => s.lathe(P(c), h, rf, m, A(opt));
   t.extrude = (loops, c, d, m, opt) => s.extrude(loops, P(c), d, m, A(opt));
@@ -167,8 +170,8 @@ function pier(s, x, z, h, w, R, o = {}) {
   }
   for (let k = 0; k < 4; k++) {
     const cx = x + Math.cos(k * TAU / 4 + TAU / 8) * w * 1.36, cz = z + Math.sin(k * TAU / 4 + TAU / 8) * w * 1.36;
-    s.tube([[cx, y0, cz], [cx, h, cz]], w * 0.3, w * 0.3, { ...bare, b: 0.05 }, { res: s.res * 0.8 });
-    for (let y = y0 + 0.5; y < h - 0.2; y += 0.56) s.torus([cx, y, cz], w * 0.3, w * 0.1, bare, { res: s.res * 0.7 });
+    s.lathe([cx, y0, cz], h - y0, t => w * (0.29 + 0.065 * Math.sin(t * Math.PI) - t * 0.045), { ...bare, b: 0.02 }, { res: w * 0.15 });
+    for (const t of [0.13, 0.68, 0.95]) s.torus([cx, y0 + (h - y0) * t, cz], w * 0.31, w * 0.06, bare, { res: w * 0.10 });
   }
   const by = y0 + (h - y0) * band;
   if (glyphs) for (let k = 0; k < 4; k++) {
@@ -254,7 +257,7 @@ bake('ruin', 0.043, s => {
 
 // Great west arch of the drowned abbey: moulded portal under a crocketed gable, a rose of the sun hanging in its head.
 // The opening stays clear below y = 2.9 (the title screen hangs a portal there).
-bake('abbey', 0.07, s => {
+bake('abbey', 0.051, s => {
   const R = rnd(5), w = 1.05, h = 2.24, z = -0.15, px = w + 0.22;
   for (const sx of [-1, 1]) {
     const top = pier(s, sx * px, z, h, 0.22, R, { glyphs: 3 });
@@ -306,17 +309,29 @@ bake('abbey', 0.07, s => {
 // ============================================================================
 const sector = (r0, r1, a0, a1, n = 4) => [...Array.from({ length: n + 1 }, (_, i) => [Math.cos(lerp(a0, a1, i / n)) * r1, Math.sin(lerp(a0, a1, i / n)) * r1]),
   ...Array.from({ length: n + 1 }, (_, i) => [Math.cos(lerp(a1, a0, i / n)) * r0, Math.sin(lerp(a1, a0, i / n)) * r0])];
-bake('gate', 0.054, s => {
+bake('gate', 0.023, s => {
   const R = rnd(7), r0 = 0.81, r1 = 1.0, n = 24, cy = 1, d = 0.32;
   // Threshold steps
   for (const [hx, y, hz] of [[1.02, 0.03, 0.52], [0.9, 0.1, 0.42]]) bond(s, [0, y, 0], [hx, 0.045, hz], 1, 5, R);
   stone(s, [0, 0.165, 0], [0.56, 0.02, 0.3], { ...course, b: 0.08 });
   // Ring: alternating voussoirs, eight proud rune stones, gilt liner and hood
   for (let i = 0; i < n; i++) {
-    const a0 = (i - 0.5) * TAU / n - TAU / 4, a1 = a0 + TAU / n - 0.012 / r0, key = i % 3 === 0, am = (a0 + a1) / 2;
-    s.extrude([sector(r0 - (key ? 0.012 : 0), r1 + (key ? 0.035 : 0), a0, a1)], [0, cy, 0], d + (key ? 0.07 : (R() - 0.5) * 0.03), key ? { ...course, b: 0.06 } : pickStone(R), { rd: 0.016 });
-    if (key) for (const k of [-1, 1])
-      runes(s, 1, () => [[Math.cos(am) * 0.915, cy + Math.sin(am) * 0.915, k * (d / 2 + 0.042)], [-Math.sin(am) * k, Math.cos(am) * k, 0].map(v => v * -1), [Math.cos(am), Math.sin(am), 0]], 0.13, R, rune, 0.7);
+    const joint = j => (j - 0.5) * TAU / n - TAU / 4 + (hash(j % n, 73) - 0.5) * 0.045;
+    const a0 = joint(i), a1 = joint(i+1) - 0.012, key = i % 3 === 0, am = (a0 + a1) / 2;
+    s.extrude([sector(r0 - (key ? 0.025 : 0), r1 + (key ? 0.045 : R() * 0.018), a0, a1)], [0, cy, 0], d + (key ? 0.07 : (R() - 0.5) * 0.04), key ? bare : pickStone(R), { rd: 0.008, bump: [0.003, 24] });
+    if (key) for (const k of [-1, 1]) {
+      const radial = [Math.cos(am), Math.sin(am), 0], along = [k * radial[1], -k * radial[0], 0];
+      const seat = [radial[0] * 0.917, cy + radial[1] * 0.917, k * 0.199];
+      const shield = [[0, 0.111], [0.068, 0.054], [0.052, -0.038], [0, -0.112], [-0.052, -0.038], [-0.068, 0.054]];
+      s.extrude([shield], seat, 0.014, patina, { ax: [along, radial, [0, 0, k]], rd: 0.004, res: 0.011 });
+      const face = (a,b) => seat.map((v,j) => v + a * along[j] + b * radial[j] + (j === 2 ? k * 0.014 : 0));
+      s.tube([...shield, shield[0]].map(([a,b]) => face(a,b)), 0.004, 0.004, gilt, { res: 0.007 });
+      const rune = pts => s.tube(pts.map(([a,b]) => face(a,b)), 0.0038, 0.0025, silver, { res: 0.0055, whole: true });
+      const lean = (i % 2 ? 1 : -1) * 0.027;
+      rune([[0,-0.069],[0,0.060],[lean,0.024],[0,0.002]]);
+      rune([[-lean,0.015],[0,-0.018],[lean,-0.032]]);
+      s.ball(face(0,0.077), 0.005, { ...halo, v: 0.7 }, { res: 0.005, whole: true });
+    }
   }
   for (const k of [-1, 1]) {
     s.torus([0, cy, k * (d / 2 - 0.01)], r0 + 0.012, 0.018, { ...gilt, b: 0.15 }, { ax: upright, res: 0.022 });
@@ -333,12 +348,18 @@ bake('gate', 0.054, s => {
     for (const sz of [-1, 1]) {
       const x = sx * 0.8, z = sz * 0.36;
       stone(s, [x, 0.2, z], [0.1, 0.07, 0.1], course);
-      for (let j = 0; j < 3; j++) stone(s, [x, 0.34 + j * 0.15, z], [0.075 - j * 0.006, 0.07, 0.075 - j * 0.006], pickStone(R));
-      stone(s, [x, 0.78, z], [0.1, 0.025, 0.1], { ...course, b: 0.08 });
-      for (const [dx, dz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) s.tube([[x + dx * 0.07, 0.8, z + dz * 0.07], [x + dx * 0.055, 0.96, z + dz * 0.055]], 0.011, 0.011, darkIron, { res: 0.018 });
-      s.ball([x, 0.88, z], [0.04, 0.055, 0.04], { ...rune, v: 0.8 }, { res: 0.016, whole: true });
-      s.lathe([x, 0.955, z], 0.11, t => 0.105 * (1 - t) + 0.008, darkIron, { res: 0.02 });
-      s.ball([x, 1.075, z], 0.02, { ...gilt, b: 0.2 }, { res: 0.012 });
+      const post = turned(s, [X,Y,Z], [x, 0, z]);
+      post.extrude([circle(0.081, 6)], [0, 0.49, 0], 0.44, bare, { ax: flat, rd: 0.007, res: 0.017 });
+      post.lathe([0, 0.70, 0], 0.085, t => 0.058 + 0.046 * t * t, patina, { res: 0.012 });
+      post.torus([0, 0.78, 0], 0.092, 0.008, gilt, { res: 0.009 });
+      for (let j = 0; j < 4; j++) {
+        const a = (j + 0.5) * TAU/4, c = Math.cos(a), q = Math.sin(a);
+        post.tube([[0.081*c,0.78,0.081*q],[0.079*c,0.88,0.079*q],[0.057*c,0.964,0.057*q],[0,1.03,0]], 0.009, 0.004, patina, { res: 0.008 });
+      }
+      post.lathe([0,0.789,0], 0.15, t => 0.032 * Math.sin(Math.PI * t ** 0.75) * (1 - t * 0.65) + 0.002, { ...ember, v: 0.76 }, { res: 0.009, whole: true });
+      post.ball([0,0.825,0], [0.013,0.032,0.013], { ...halo, v: 0.96 }, { res: 0.007, whole: true });
+      post.lathe([0,0.962,0], 0.145, t => 0.088 * (1 - t) ** 2 + 0.004, patina, { res: 0.013 });
+      post.torus([0,0.964,0], 0.081, 0.005, gilt, { res: 0.008 });
     }
   }
   // Overgrowth
@@ -353,7 +374,7 @@ bake('gate', 0.054, s => {
 
 // Astrolabe: graduated iron limb with gilt edges and rune hours, four gilt spear points and four iron thorns, an inner
 // orbit carrying the moon. Lies in XY facing +Z; the game spins it about Z.
-bake('astrolabe', 0.026, s => {
+bake('astrolabe', 0.016, s => {
   const R = rnd(9), gold = { ...gilt, b: 0.18 }, ring = (r, t, m, zz = 0) => s.torus([0, 0, zz], r, t, m, { ax: upright });
   s.extrude([circle(0.9, 56), circle(0.8, 48)], [0, 0, 0], 0.05, darkIron, { rd: 0.01 });
   for (const zz of [0.028, -0.028]) { ring(0.9, 0.016, gold, zz); ring(0.8, 0.014, gold, zz); }
@@ -489,16 +510,25 @@ const folds = (a, n, ph = 0) => {
 };
 // Hooded head at height hy, depth hz: cowl, void face under a bronze-rimmed opening, cold eyes with tear tracks.
 function cowl(s, d, cloth, hy, hz, tears = [-1, 1]) {
-  const hood = s.grp(0.09), H = [0.33, 0.41, 0.39];
-  s.ball([0, hy, hz], H, cloth, { ...hood, res: d * 0.8 });
-  s.tube([[0, hy + 0.2, hz - 0.09], [0, hy + 0.46, hz - 0.22], [0, hy + 0.66, hz - 0.4]], 0.25, 0.02, cloth, { ...hood, res: d * 0.8 });
-  s.extrude([ogive(0.2, 0.3, 0.24, 8)], [0, hy - 0.01, hz + 0.47], 0.72, dark, { neg: true, res: d * 0.6 });
-  s.extrude([ogive(0.2, 0.3, 0.24, 8)], [0, hy - 0.01, hz + 0.19], 0.3, dark, { res: d * 0.6 });
-  const rim = ogive(0.245, 0.35, 0.27, 10).slice(0, -1).map(([x, y]) => [x, hy - 0.01 + y, hz - 0.02 + H[2] * Math.sqrt(Math.max(0.05, 1 - (x / H[0]) ** 2 - (y / H[1]) ** 2))]);
-  s.tube(rim, 0.04, 0.04, { ...gilt, b: 0.1 }, { res: d * 0.45 });
+  const profile = curve([[0,0.30,0.28],[0.16,0.36,0.34],[0.43,0.33,0.39],[0.63,0.27,0.31],[0.79,0.17,0.205],[1,0.015,0.015]]);
+  drape(s, [0,hy-0.34,hz], 0.99, (t,a) => {
+    const [w,b] = profile(t);
+    return ell(a,w,b) * (1 + 0.09 * folds(a + t*0.7, 7));
+  }, cloth, { off: t => [-0.15*t*t*t,-0.38*t*t], res: d*0.72 });
+  const opening = [[0.012,0.235],[0.133,0.153],[0.2,0.043],[0.192,-0.084],[0.132,-0.171],[0.025,-0.280],[-0.121,-0.189],[-0.196,-0.111],[-0.202,0.026],[-0.15,0.145]];
+  s.extrude([opening], [0,hy,hz+0.46], 0.76, dark, { neg: true, rd: 0.013, res: d*0.55 });
+  // Two hammered cheeks meet along a projecting keel. The eye slits sit beneath the brow.
+  for (const sx of [-1,1]) {
+    const at = (x,y,z) => [sx*x, hy+y, hz+z];
+    const cheek = [[0,0.155],[0.12,0.115],[0.15,0.042],[0.127,-0.072],[0.052,-0.203],[0,-0.242]];
+    s.extrude([cheek.map(([x,y]) => [sx*x,y])], at(0,0,0.238), 0.024, { ...bronze, b: 0.05 }, { ax: rotY(sx*0.52), res: 0.012, rd: 0.006, whole: true });
+    s.tube([at(0.153,0.112,0.19),at(0.105,-0.022,0.233),at(0.034,-0.194,0.254)], 0.012,0.003,patina,{res:0.009,whole:true});
+    s.tube([at(0,0.09,0.266),at(0.065,0.067,0.246),at(0.132,0.099,0.196)], 0.014, 0.003, gilt, { res: 0.009, whole: true });
+    s.tube([at(0,0.145,0.257),at(0.02,-0.035,0.288),at(0,-0.204,0.252)], 0.009, 0.003, patina, { res: 0.009, whole: true });
+  }
   for (const sx of tears) {
-    s.ball([sx * 0.078, hy + 0.03, hz + 0.345], [0.04, 0.014, 0.012], ghost, { ax: rotZ(sx * 0.22), res: d * 0.3, whole: true });
-    s.tube([[sx * 0.08, hy + 0.02, hz + 0.348], [sx * 0.088, hy - 0.1, hz + 0.348], [sx * 0.082, hy - 0.22, hz + 0.348]], 0.007, 0.003, { ...ghost, v: 0.3 }, { res: Math.min(0.012, d * 0.2), whole: true });
+    s.tube([[sx*0.032,hy+0.045,hz+0.253],[sx*0.078,hy+0.054,hz+0.232],[sx*0.113,hy+0.069,hz+0.209]], 0.008, 0.002, { ...ghost, v: 0.86 }, { res: 0.007, whole: true });
+    s.tube([[sx*0.095,hy+0.057,hz+0.223],[sx*0.103,hy-0.027,hz+0.22],[sx*0.068,hy-(sx < 0 ? 0.157 : 0.109),hz+0.233]], 0.0035, 0.001, { ...ghost, v: 0.47 }, { res: 0.005, whole: true });
   }
 }
 function sentinel(s, d, full) {
@@ -541,7 +571,8 @@ function sentinel(s, d, full) {
   drape(s, [0, 0.4, -0.25], 2.12, (t, a) => {
     const y = 0.4 + 2.12 * t, [w, f, bk] = prof(y), [gap] = opening(y);
     const recess = depth(y)[0] * sstep(gap + 0.06, gap - 0.04, front(a));
-    return ell(a, w, Math.sin(a) > 0 ? f : bk) - recess + lerp(0.24, 0.06, sstep(0.45, 2.2, y)) * folds(a + 0.08 * y, 12, 0.5);
+    const bias = a + 0.15 * y + 0.12 * Math.sin(y * 2.3 + 2 * a);
+    return ell(a, w, Math.sin(a) > 0 ? f : bk) - recess + lerp(0.29, 0.08, sstep(0.45, 2.2, y)) * folds(bias, 9, 0.5);
   }, cloth, { ...cloak, res: d });
   for (const a of [0.2, 0.62, -0.35, -0.95, -1.9, -2.5]) for (const sx of [-1, 1])
     s.tube([0.5, 0.9, 1.3, 1.7, 2.05, 2.3].map(y => { const [w, f, bk] = prof(y), q = ell(a, w, a > 0 ? f : bk) - 0.03; return [sx * Math.cos(a) * q, y, -0.25 + Math.sin(a) * q]; }), 0.085, 0.03, cloth, { ...cloak, res: d });
@@ -554,23 +585,41 @@ function sentinel(s, d, full) {
   s.tube([[-0.3, 2.25, 0.18], [0, 2.2, 0.27], [0.3, 2.25, 0.18]], 0.016, 0.016, gold, { res: d * 0.3 });
   for (const sx of [-1, 1]) sunburst(s, [sx * 0.31, 2.25, 0.2], 0.075, gold, { n: 8, res: d * 0.25 });
   for (const sx of [-1, 1]) {
-    const arm = s.grp(0.06), el = [sx * 0.74, 1.66, 0.04];
-    s.ball([sx * 0.3, 1.26, 0.36], [0.26, 0.15, 0.42], cloth, { ...cloak, res: d });
-    s.tube([[sx * 0.56, 2.2, -0.15], el, [sx * 0.5, 1.76, 0.46]], t => 0.15 + 0.07 * t * t, 0, cloth, { ...arm, res: d });
-    s.ball([sx * 0.48, 1.765, 0.5], [0.17, 0.17, 0.07], dark, { neg: true, ax: [[0.6, 0, sx * -0.8], [0, 1, 0], [sx * 0.8, 0, 0.6]], res: d * 0.6 });
-    s.tube([[sx * 0.56, 1.74, 0.36], [sx * 0.21, 1.87, 0.95]], 0.11, 0.095, { ...patina, b: 0.1 }, { res: d * 0.7 });
+    const el = [sx * 0.72, 1.70, 0.045], cuff = [sx * 0.48, 1.77, 0.51];
+    const sleeve = cuff.map((v,j) => v-el[j]), len = Math.hypot(...sleeve);
+    s.tube([[sx*0.56,2.21,-0.15],el],0.155,0.14,cloth,{res:d*0.7});
+    drape(s,[(el[0]+cuff[0])/2,(el[1]+cuff[1]-len)/2,(el[2]+cuff[2])/2],len,
+      (t,a) => 0.135 + 0.062*t*t + 0.055*folds(a+0.65*t,7),cloth,{ax:frame(sleeve,Y),res:d*0.64});
+    s.tube([[sx * 0.56, 1.74, 0.36], [sx * 0.21, 1.87, 0.95]], 0.106, 0.078, { ...bronze, b: -0.03 }, { res: d * 0.63 });
     const fa = [sx * -0.35, 0.13, 0.59], V = fa.map(v => v / Math.hypot(...fa)), U = [V[2], 0, -V[0]].map(v => v / Math.hypot(V[2], V[0]));
-    for (const u of [0.45, 0.86]) s.torus([sx * 0.56 + fa[0] * u, 1.74 + fa[1] * u, 0.36 + fa[2] * u], 0.115, 0.02, gold, { ax: [U, V, cross(U, V)], res: d * 0.4 });
-    s.box([sx * 0.09, 1.88, 1.15], [0.085, 0.1, 0.1], { ...patina, b: 0.14 }, { rd: 0.05, res: d * 0.6 });
+    for (const u of [0.48, 0.55]) s.torus([sx * 0.56 + fa[0] * u, 1.74 + fa[1] * u, 0.36 + fa[2] * u], 0.106, u > 0.5 ? 0.006 : 0.014, gold, { ax: [U, V, cross(U, V)], res: d * 0.36 });
+    const knuckle = sx > 0 ? 1.954 : 1.819;
+    s.tube([[sx*0.25,1.86,0.90],[sx*0.155,knuckle-0.018,1.026],[sx*0.076,knuckle,1.119]], 0.086, 0.067, patina, { res: d * 0.55 });
+    for (let j = 0; j < 4; j++) {
+      const y = knuckle + 0.052 - j * 0.032, z = 1.13 - Math.abs(j-1) * 0.008;
+      s.tube([[sx*0.11,y-0.015,z-0.055],[sx*0.079,y+0.009,z+0.017],[sx*0.025,y,z+0.060],[-sx*0.022,y-0.012,z+0.052]], 0.0195, 0.012, silver, { res: 0.009, whole: true });
+      s.ball([sx*0.065,y+0.010,z+0.039], [0.022,0.012,0.018], gilt, { res: 0.009, whole: true });
+    }
+    s.tube([[sx*0.125,knuckle+0.055,1.07],[sx*0.058,knuckle+0.083,1.098],[-sx*0.009,knuckle+0.065,1.11]], 0.029, 0.016, patina, { res: d * 0.42 });
+    // The overlapping plates turn over the shoulder and end in a small point above the upper arm.
+    for (let j = 0; j < 3; j++) {
+      const cx = sx * (0.599 + 0.031*j), cy = 2.21 - 0.09*j;
+      const edge = [[-0.18,0.01],[-0.13,0.096],[0.028,0.12],[0.134,0.059],[0.18,-0.055],[0.089,-0.095],[-0.052,-0.04]];
+      s.extrude([edge.map(([x,y]) => [sx*x,y])], [cx,cy,-0.005+j*0.033], 0.23-j*0.023, { ...patina, b: 0.05 }, { ax: rotY(sx*0.38), rd: 0.022, res: d*0.62 });
+      s.tube([[cx-sx*0.12,cy-0.005,0.101+j*0.018],[cx+sx*0.04,cy-0.052,0.104+j*0.018],[cx+sx*0.097,cy-0.082,0.083+j*0.018]], 0.008,0.003,gilt,{ res: 0.012 });
+    }
   }
 
   // Greatsword planted before the throne: pale blade, glowing fuller, gilt guard and pommel
   s.extrude([[[0, 0.3], [0.12, 0.56], [0.12, 1.62], [-0.12, 1.62], [-0.12, 0.56]]], [0, 0, 1.15], 0.06, { ...silver, b: -0.12 }, { rd: 0.012, res: d * 0.55 });
   s.tube([[0, 0.62, 1.185], [0, 1.56, 1.185]], 0.017, 0.017, { ...ghost, v: 0.75 }, { res: d * 0.35, whole: true });
-  s.tube([[-0.42, 1.57, 1.15], [0, 1.65, 1.15], [0.42, 1.57, 1.15]], t => 0.052 - 0.02 * Math.abs(2 * t - 1), 0, gold, { res: d * 0.45 });
+  for (const sx of [-1,1]) {
+    const quillon = [[0,0.05],[0.12,0.045],[0.30,0.014],[0.39,0.048],[0.43,0.11],[0.415,-0.010],[0.34,-0.045],[0.15,-0.028],[0,-0.09]];
+    s.extrude([quillon.map(([x,y]) => [sx*x,y])], [0,1.62,1.15], 0.062, gold, { rd: 0.008, res: 0.012 });
+  }
   s.tube([[0, 1.65, 1.15], [0, 2.04, 1.15]], 0.035, 0.035, darkIron, { res: d * 0.5 });
-  s.ball([0, 2.09, 1.15], [0.065, 0.07, 0.055], gold, { res: d * 0.35 });
-  for (const sx of [-1, 1]) s.ball([sx * 0.44, 1.57, 1.15], 0.042, gold, { res: d * 0.35 });
+  s.extrude([[[0,0.13],[0.066,0.032],[0.047,-0.037],[0,-0.081],[-0.047,-0.037],[-0.066,0.032]]], [0,2.09,1.15], 0.074, gold, { rd: 0.008, res: 0.011 });
+  s.ball([0,2.10,1.189], [0.029,0.046,0.012], patina, { res: 0.007 });
 
   cowl(s, d, cloth, 2.76, -0.13);
   s.ball([0, 2.44, -0.28], [0.42, 0.24, 0.34], cloth, { g: 0, res: d * 0.8 });
@@ -587,7 +636,7 @@ function sentinel(s, d, full) {
   }
 
   // Moss on the hood, shoulders, lap and armrests; creepers down the arch
-  for (const [c, r] of [[[-0.5, 2.36, -0.22], [0.2, 0.05, 0.17]], [[0.46, 2.38, -0.3], [0.16, 0.045, 0.15]], [[0.03, 3.14, -0.34], [0.17, 0.05, 0.19]], [[-0.3, 1.42, 0.5], [0.16, 0.04, 0.17]],
+  for (const [c, r] of [[[-0.5, 2.36, -0.22], [0.16, 0.04, 0.15]], [[0.46, 2.38, -0.3], [0.14, 0.035, 0.13]], [[-0.3, 1.42, 0.5], [0.16, 0.04, 0.17]],
     [[0.95, 1.37, -0.5], [0.14, 0.04, 0.3]], [[-0.99, 2.9, -0.97], [0.17, 0.04, 0.17]], [[0.5, 3.66, -0.97], [0.2, 0.045, 0.1]]]) cushion(s, c, r);
   vine(s, [[-0.9, 3.3, -0.84], [-0.84, 2.8, -0.82], [-0.92, 2.2, -0.8], [-0.86, 1.7, -0.8]], R, 0.017);
   vine(s, [[0.6, 3.6, -0.85], [0.72, 3.1, -0.83], [0.66, 2.7, -0.83]], R, 0.017);
@@ -601,8 +650,8 @@ function sentinel(s, d, full) {
   s.lights = lights;
 }
 const drama = { amb: 0.2, sky: 0.3, aoK: 2.1, smooth: 2.6 };
-bake('drake', 0.066, s => sentinel(s, 0.062, false), drama);
-bake('reliquary', 0.04, s => sentinel(s, 0.04, true), drama);
+bake('drake', 0.053, s => sentinel(s, 0.050, false), drama);
+bake('reliquary', 0.031, s => sentinel(s, 0.029, true), drama);
 
 // ============================================================================
 // WAYSIDE SET PIECES

@@ -1,9 +1,10 @@
 // Pedestals, the ten school crests, and spell props.
-module.exports = ({ finish, bake, glow, metal, TAU, upright, rotY, mul3, slate, darkStone, road, moss, darkIron, silver, bronze, obsidian, gold, ghost, moon, ember, toxic, dark }) => {
+module.exports = ({ finish, bake, glow, material, metal, TAU, upright, rotY, mul3, slate, darkStone, road, moss, darkIron, silver, bronze, obsidian, gold, ghost, moon, ember, toxic, dark }) => {
 // Crest materials: forged iron body, gilt filigree, and one grey glow ramp the school tint colours (dim enamel .. white-hot).
 const forge = metal(0x06080e, 0x0e121c, 0x181e2c, 0x262e40, 0x3a455b, 0x56637c, 0x8290a8);
 const gilt = finish('gilt', metal(0x170e08, 0x2e1c0d, 0x523216, 0x7d5221, 0xab7a32, 0xd6aa4e, 0xf4d886, 0xfff3c4));
 const sig = finish('crystal', glow(0x0b0b0b, 0x1d1d1d, 0x343434, 0x515151, 0x767676, 0xa1a1a1, 0xd1d1d1, 0xfcfcfc));
+const nacre = finish('nacre', material(0x102433, 0x285464, 0x518b8a, 0x96b7a8, 0xd1cbbb, 0xf7eddb));
 // Glow picks its ramp stop per splat (r is a stand-in so the bake keeps the picked stop): `fire` by facing +Z (hot core,
 // coloured rim), `shard` by a fixed upper-left key light (lit facets).
 const tone = (ramp, f) => ({ r: forge.r, em: true, tex: (x, y, z, ny, t, nx, nz) => ramp.r[Math.max(0, Math.min(ramp.r.length - 1, Math.round(f(nx, ny, nz, x, y, z))))] });
@@ -110,10 +111,21 @@ crest('tide', () => {
     const a = 2.0 + i * 0.5, o = [-0.04 + Math.cos(a) * 0.6, 0.06 + Math.sin(a) * 0.6], c = [o[0] + Math.cos(a) * 0.075, o[1] + Math.sin(a) * 0.075];
     tube(Array.from({ length: 14 }, (_, j) => { const t = j / 13, f = a + Math.PI - t * 4.6, r = 0.075 * (1 - 0.6 * t); return [c[0] + Math.cos(f) * r, c[1] + Math.sin(f) * r]; }), 0.022, 0.006, gilded);
   }
-  S.ball([0.26, -0.04, 0], 0.13, jewel);
-  ring(0.18, 0.014, gilded, [0.26, -0.04, 0]);
+  const pearl = [0.249, -0.042, 0];
+  S.ball(pearl, [0.116,0.134,0.098], { ...nacre, mod: (x,y,z) => 0.09 * Math.sin(y*45 + x*23 + 1.8*Math.sin(14*z)) }, { res: 0.009 });
+  for (let j = 0; j < 3; j++) {
+    const a = -Math.PI/2 + j*TAU/3;
+    const tip = [pearl[0]+0.092*Math.cos(a), pearl[1]+0.119*Math.sin(a), 0.043];
+    tube([[pearl[0]+0.153*Math.cos(a),pearl[1]+0.174*Math.sin(a),-0.012],tip,[tip[0]-0.012*Math.cos(a),tip[1]-0.012*Math.sin(a),0.062]], 0.011,0.003,gilded,{res:0.008});
+  }
+  S.torus(pearl, 0.167, 0.008, gilded, { ax: upright, res: 0.012 });
+  for (const z of [-0.06,0.06]) {
+    const trail = bez([-0.51,0.25,z],[-0.62,-0.11,z],[-0.35,-0.42,z],[0.03,-0.45,z],22);
+    tube(trail,0.010,0.003,gilded,{res:0.012});
+    tube(bez([-0.44,-0.25,z],[-0.35,-0.22,z],[-0.28,-0.30,z],[-0.26,-0.36,z]),0.007,0.002,silver,{res:0.010});
+  }
   for (const [x, y, r] of [[0.18, -0.36, 0.035], [0.32, -0.46, 0.025]]) S.ball([x, y, 0], [r, r * 1.35, r], hot);
-});
+}, 0.018);
 
 // STORM: forged trident on a horned collar, each tine split by a lightning bolt and tipped with a charged crystal.
 crest('storm', () => {

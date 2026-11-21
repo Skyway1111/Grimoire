@@ -8,9 +8,8 @@ varying vec4 shade;
 
 void vertex() {
 	kernel = VERTEX.xy * 4.9;
-	vec3 normal;
 	float pixels;
-	VERTEX = project_splat(MODELVIEW_MATRIX, PROJECTION_MATRIX, VIEWPORT_SIZE, kernel, 0.0, normal, pixels);
+	VERTEX = project_splat(MODELVIEW_MATRIX, PROJECTION_MATRIX, VIEWPORT_SIZE, kernel, 0.0, pixels);
 	shade = COLOR;
 }
 
