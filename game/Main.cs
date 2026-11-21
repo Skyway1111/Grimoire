@@ -18,6 +18,9 @@ public partial class Main : Node
         Sfx.Muted = Save.D.Muted;
         ui = new CanvasLayer();
         AddChild(ui);
+        var above = new CanvasLayer { Layer = 2 };
+        AddChild(above);
+        above.AddChild(new Tips());
         var args = OS.GetCmdlineUserArgs();
         if (System.Array.IndexOf(args, "--catalog") is int c and >= 0 && c + 1 < args.Length)
         {
@@ -43,9 +46,12 @@ public partial class Main : Node
         else ShowTitle();
     }
 
-    // --autoplay <level> "<key>:<x>,<y>;...": at each prep phase, socket the next steps it can afford, then Space at 4x.
+    // --autoplay <level> "<step>;...", one step every tenth of a second through the real input path:
+    // <digit>:<x>,<y> hotkey then click that pad, go (Space at 4x, then wait for the next prep), key:<Key>,
+    // hover:<x>,<y> / click:<x>,<y> a pad, at:<px>,<py> / tap:<px>,<py> a screen point.
     System.Collections.Generic.List<string[]>? autoplan;
-    int autoStep, autoFrame;
+    int autoStep;
+    float autoWait;
     // --shot <file.png> <seconds>: print frame and 3D GPU time over the last second, save the window, quit.
     string? shot;
     float shotAt, gpu, wall;
@@ -71,19 +77,25 @@ public partial class Main : Node
     public override void _Process(double dt)
     {
         if (shot != null) Shot((float)dt);
-        if (autoplan == null || play == null || ++autoFrame % 3 != 0) return;
+        if (autoplan == null || play == null || autoStep >= autoplan.Count || (autoWait += (float)dt) < 0.1f) return;
         var vp = GetViewport();
         void Key(Key k) { foreach (bool down in new[] { true, false }) vp.PushInput(new InputEventKey { Keycode = k, PhysicalKeycode = k, Pressed = down }, true); }
-        void Click(Vector2 at) { vp.PushInput(new InputEventMouseMotion { Position = at, GlobalPosition = at }, true); foreach (bool down in new[] { true, false }) vp.PushInput(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = down, Position = at, GlobalPosition = at }, true); }
-        if (!play.IsPrep || play.IsDone) return;
-        if (autoStep < autoplan.Count && autoFrame % 6 == 0)
+        // The pointer itself moves too: hover is read from where it really is.
+        void Move(Vector2 at) { vp.WarpMouse(at); vp.PushInput(new InputEventMouseMotion { Position = at, GlobalPosition = at }, true); }
+        void Click(Vector2 at) { Move(at); foreach (bool down in new[] { true, false }) vp.PushInput(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = down, Position = at, GlobalPosition = at }, true); }
+        var step = autoplan[autoStep];
+        var xy = step.Length > 1 && step[0] != "key" ? step[1].Split(',').Select(int.Parse).ToArray() : [];
+        if (step[0] is "go" || char.IsDigit(step[0][0])) { if (!play.IsPrep || play.IsDone) return; }
+        (autoStep, autoWait) = (autoStep + 1, 0);
+        switch (step[0])
         {
-            var (k, xy) = (autoplan[autoStep][0], autoplan[autoStep][1].Split(',').Select(int.Parse).ToArray());
-            if (k == "go") { autoStep++; Key(Godot.Key.Space); if (autoFrame < 30) { Key(Godot.Key.F); Key(Godot.Key.F); } return; }
-            Key(Godot.Key.Key0 + (long)k[0] - '0');
-            Click(play.PadScreen(xy[0], xy[1]));
-            Key(Godot.Key.Escape);
-            autoStep++;
+            case "go": Key(Godot.Key.Space); if (autoStep == autoplan.FindIndex(s => s[0] == "go") + 1) { Key(Godot.Key.F); Key(Godot.Key.F); } break;
+            case "key": Key(System.Enum.Parse<Key>(step[1])); break;
+            case "hover": Move(play.PadScreen(xy[0], xy[1])); break;
+            case "click": Click(play.PadScreen(xy[0], xy[1])); break;
+            case "at": Move(new Vector2(xy[0], xy[1])); break;
+            case "tap": Click(new Vector2(xy[0], xy[1])); break;
+            default: Key(Godot.Key.Key0 + (long)step[0][0] - '0'); Click(play.PadScreen(xy[0], xy[1])); Key(Godot.Key.Escape); break;
         }
     }
 

@@ -173,7 +173,7 @@ public sealed class World
         if (e.Frozen == 0 && (ground && Surf[t] == Surface.Wet || Steam[t] > 0)) e.Soaked = SoakTicks;
         if (ground && Surf[t] == Surface.Ember && e.Frozen == 0)
         {
-            if (e.Soaked > 0) { e.Soaked = 0; MakeSteam(t); React(Reaction.Steam, e); }
+            if (e.Soaked > 0) { e.Soaked = 0; MakeSteam(t); React(Reaction.Boil, e); }
             else Ignite(e, BurnDamage);
         }
         if (ground && Surf[t] == Surface.Mire)
@@ -181,7 +181,7 @@ public sealed class World
             if (e.Burning > 0) { Set(t, Surface.Ember, EmberTicks); Detonate(e.X, e.Y, 100); }
             else e.Blighted = Math.Max(e.Blighted, BlightTicks);
         }
-        if (e.Burning > 0 && e.Soaked > 0) { e.Burning = 0; e.Soaked = 0; MakeSteam(t); React(Reaction.Steam, e); }
+        if (e.Burning > 0 && e.Soaked > 0) { e.Burning = 0; e.Soaked = 0; MakeSteam(t); React(Reaction.Boil, e); }
 
         if (e.Burning > 0)
         {
@@ -598,7 +598,7 @@ public sealed class World
     {
         switch (Surf[t])
         {
-            case Surface.Ember: Set(t, Surface.Dry, 0); MakeSteam(t); React(Reaction.Steam, t); break;
+            case Surface.Ember: Set(t, Surface.Dry, 0); MakeSteam(t); React(Reaction.Boil, t); break;
             case Surface.Mire:
                 int left = SurfT[t];
                 foreach (int n in Level.Neighbors(t))
@@ -613,7 +613,7 @@ public sealed class World
     void TideBody(Enemy e)
     {
         if (e.Frozen > 0) return;
-        if (e.Burning > 0) { e.Burning = 0; e.RedHot = false; MakeSteam(TileAt(e)); React(Reaction.Steam, e); }
+        if (e.Burning > 0) { e.Burning = 0; e.RedHot = false; MakeSteam(TileAt(e)); React(Reaction.Boil, e); }
         else e.Soaked = SoakTicks;
     }
 
@@ -621,7 +621,7 @@ public sealed class World
     {
         switch (Surf[t])
         {
-            case Surface.Wet: Set(t, Surface.Dry, 0); MakeSteam(t); React(Reaction.Steam, t); break;
+            case Surface.Wet: Set(t, Surface.Dry, 0); MakeSteam(t); React(Reaction.Boil, t); break;
             case Surface.Ice: Set(t, Surface.Wet, Dur(WetTicks)); React(Reaction.Melt, t); break;
             case Surface.Mire: Set(t, Surface.Ember, Dur(EmberTicks)); var (x, y) = Level.Center(t); Detonate(x, y, pot); break;
             default: if (wildfire) Set(t, Surface.Ember, Dur(EmberTicks)); break;
@@ -633,7 +633,7 @@ public sealed class World
         if (e.Dead) return;
         Damage(e, dmg, School.Flame);
         if (e.Frozen > 0) { e.Frozen = 0; e.Soaked = SoakTicks; React(Reaction.Thaw, e); }
-        else if (e.Soaked > 0) { e.Soaked = 0; MakeSteam(TileAt(e)); React(Reaction.Steam, e); }
+        else if (e.Soaked > 0) { e.Soaked = 0; MakeSteam(TileAt(e)); React(Reaction.Boil, e); }
         else if (e.Blighted > 0) { e.Blighted = 0; Detonate(e.X, e.Y, pot); }
         else
         {

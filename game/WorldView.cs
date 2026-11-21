@@ -135,7 +135,7 @@ public partial class WorldView : SplatScene
                     if (!Callouts.Any(c => c.R == r && born - c.Born < 1.6f && c.At.DistanceSquaredTo(from) < 9))
                         Callouts.Add((r, from, born));
                     if (r is Reaction.Shatter or Reaction.Detonate) rumble = 0.095f;
-                    life = r is Reaction.Steam or Reaction.Quench ? 1.1f : 0.70f;
+                    life = r is Reaction.Boil or Reaction.Quench ? 1.1f : 0.70f;
                     break;
                 case FxKind.Leak: rumble = 0.13f; life = 0.62f; break;
                 case FxKind.Death: Fall(f.Arg); life = 0.8f; break;
@@ -150,7 +150,7 @@ public partial class WorldView : SplatScene
     {
         string? sound = f.Kind switch {
             FxKind.React => (Reaction)f.Arg switch {
-                Reaction.Steam or Reaction.Quench => "react_steam", Reaction.Shatter => "react_shatter",
+                Reaction.Boil or Reaction.Quench => "react_steam", Reaction.Shatter => "react_shatter",
                 Reaction.FlashFreeze => "react_freeze", Reaction.Melt or Reaction.Thaw => "react_melt",
                 Reaction.Conduct => "react_conduct", Reaction.Detonate => "react_detonate", Reaction.Echo => "sigil", _ => "react_generic" },
             FxKind.Death => "death", FxKind.Leak => "leak", FxKind.Ward => "ward", FxKind.Mire => "vial_land",
@@ -163,9 +163,9 @@ public partial class WorldView : SplatScene
         if (sound != null) Sfx.Play(sound, f.Kind == FxKind.Death ? -10 : -5);
     }
 
-    public static Color ReactColor(Reaction r) => r is Reaction.Steam or Reaction.Quench ? new Color("dfe8f0") : Pal.Of(ReactSchool(r), 2);
+    public static Color ReactColor(Reaction r) => r is Reaction.Boil or Reaction.Quench ? new Color("dfe8f0") : Pal.Of(ReactSchool(r), 2);
     static School ReactSchool(Reaction r) => r switch {
-        Reaction.Conduct => School.Storm, Reaction.Steam or Reaction.Quench => School.Iron,
+        Reaction.Conduct => School.Storm, Reaction.Boil or Reaction.Quench => School.Iron,
         Reaction.FlashFreeze or Reaction.Shatter => School.Frost, Reaction.Melt or Reaction.Thaw => School.Tide,
         Reaction.RedHot => School.Flame, Reaction.Detonate or Reaction.Dilute => School.Blight, Reaction.Magnetize => School.Force,
         Reaction.Refract or Reaction.Scatter => School.Astral, Reaction.Mirror => School.Link, _ => School.Time };
@@ -332,11 +332,22 @@ public partial class WorldView : SplatScene
                 Seal(p, -1, s.A, World == null);
                 Seal(p, 1, s.B, World == null);
             }
-            else
+            else if (World == null)
             {
-                var ramp = Brush is { } br && World == null ? (Ramp)(int)br : Ramp.Link;
-                for (int i = 0; i < 4; i++)
-                    ink.Dot(p + Radial(i * Mathf.Pi / 2 + clock * 0.48f) * 0.30f + Up(0.14f + 0.02f * Mathf.Sin(clock * 2 + i)), 0.014f, I(ramp, 0.85f));
+                // An open pad says so: a rune circle on the ground, which takes the colour of the school in hand and beckons.
+                bool held = Brush != null, over = t == Hover;
+                float pulse = held ? 0.5f + 0.5f * Mathf.Sin(clock * 3.4f - (t % level.W) * 0.5f) : 0;
+                var ramp = held ? (Ramp)(int)Brush!.Value : Ramp.Astral;
+                var glow = held ? SchoolLight(Brush!.Value) : new Color(1.0f, 0.78f, 0.36f);
+                PlaceProp("rune_ring", p + Up(0.15f), new Vector3(0, clock * 0.3f + t, 0), Vector3.One * (over ? 0.47f : 0.42f + 0.03f * pulse),
+                    held ? Pal.Glow(Brush!.Value, 1.1f + 0.5f * pulse) : new Color(1.25f, 0.98f, 0.52f));
+                light.Ellipsoid(p + Up(0.105f), new Vector3(0.66f, 0.015f, 0.66f), glow with { A = over ? 0.22f : held ? 0.09f + 0.07f * pulse : 0.06f });
+                if (over) AddLight(p + Up(0.6f), 2.6f, glow, 0.9f);
+                for (int i = 0; i < (held ? 7 : 3); i++)
+                {
+                    float k = Mathf.PosMod(clock * 0.5f + i * 0.618f + t * 0.37f, 1);
+                    ink.Dot(p + Radial(i * 2.4f + t + clock * 0.5f) * 0.34f + Up(0.14f + (held ? 1.1f : 0.5f) * k), 0.018f * (1 - k) + 0.005f, I(ramp, 0.95f - 0.4f * k, 2 * Mathf.Sin(k * Mathf.Pi)));
+                }
             }
         }
         primed = true;
@@ -655,7 +666,7 @@ public partial class WorldView : SplatScene
                     reaction == Reaction.Detonate ? new Color(1.55f, 0.36f, 0.04f) : SchoolLight(rs), 1.75f * fade, 13.0f);
                 switch (reaction)
                 {
-                    case Reaction.Steam or Reaction.Quench:
+                    case Reaction.Boil or Reaction.Quench:
                         Puff(a, Ramp.Steam, k, seed, 14, 0.5f, 0.11f);
                         break;
                     case Reaction.Shatter or Reaction.FlashFreeze:

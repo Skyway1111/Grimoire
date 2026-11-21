@@ -6,6 +6,8 @@ Open `game/project.godot` in Godot 4.7.2 .NET and press **F5**. The game opens m
 
 Use **1–0** to choose a school and click a glowing pad to raise a pedestal. Choose another school and click the pedestal to infuse it. A matching school unlocks Mastery. Click a pedestal to inspect its slots or right-click to sell it.
 
+Every underlined word is a glossary entry: hover it for its card (the card's own words open further cards), click it for its page in the Grimoire.
+
 A tower reads at a glance: the crest and its rim are the carrier, the lesser crest at its shoulder and the plinth's rim are the infusion, and the two seals beside the plinth are its supports (a faint ring with a plus is an open socket). Hover a tower for the same in HUD icons.
 
 Press **Space** to begin, **R** to rewind, **P** to pause, **F** to cycle speed, and **G** to open the Grimoire.
@@ -14,7 +16,7 @@ Drag with the right or middle mouse button to orbit the battlefield. Hold **Shif
 
 | Dir | What |
 |---|---|
-| `sim/` | The game rules. Plain C#, no engine. Tuning and all game text in `Content.cs`, reactions in `World.cs`, levels in `Levels/*.json`. |
+| `sim/` | The game rules. Plain C#, no engine. Tuning, all game text and the glossary in `Content.cs`, reactions in `World.cs`, levels in `Levels/*.json`. |
 | `sim.cli/` | Headless runner and design tools. |
 | `game/` | Godot front end. `SplatScene.cs` draws the battlefield and actors. `WorldView.cs` draws spells and tile states as splat particles. |
 | `art/` | Ink Studio sculptures and the asset baker. |
@@ -27,7 +29,8 @@ dotnet run --project sim.cli -c Release -- sweep 1-4 20000               # rando
 godot --path game                                                        # play (or open game/project.godot, F5)
 godot --path game -- --replay 1-3 solutions/1-3.json                     # watch a solution
 godot --path game -- --showcase 1-4 solutions/1-4.json 9 20 8,5          # view the Causeway mid-battle
-godot --path game -- --autoplay 1-1 "2:4,5;3:8,5;go:0,0"                 # drive real input: hotkey + click per step, go = Space
+godot --path game -- --autoplay 1-1 "2:4,5;3:8,5;go"                     # drive real input: hotkey + pad click, go = Space
+godot --path game -- --autoplay 1-1 "key:G;tap:882,194;at:300,330"       # also key:<Key>, hover/click:<pad>, at/tap:<screen px>
 ```
 
 **Determinism is the contract.** Integer math, fixed iteration order, no RNG: a (level, wave, board, lives) always plays out identically. Waves reset world state, so Retry needs no snapshots and a solution file is just its boards. The game replays every solved level headless and shows `DESYNC` if the two ever disagree.

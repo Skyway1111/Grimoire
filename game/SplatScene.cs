@@ -594,7 +594,8 @@ public partial class SplatScene : Node3D
                     if (!Road(x + 1, y)) Stamp(ink, "kerb", p + new Vector3(0.495f, 0, 0), 1, Mathf.Pi / 2, moody);
                     if (!Road(x - 1, y)) Stamp(ink, "kerb", p + new Vector3(-0.495f, 0, 0), 1, -Mathf.Pi / 2, moody * 0.9f);
                 }
-                else Stamp(ink, "bank" + variant, p, new Vector3(1, 1, 0.88f), random.Next(2) * Mathf.Pi, moody * 1.25f);
+                // A pad's sod is pressed flat: long grass would bury the slab.
+                else Stamp(ink, "bank" + variant, p, new Vector3(1, tile == 'o' ? 0.25f : 1, 0.88f), random.Next(2) * Mathf.Pi, moody * 1.25f);
                 if (At(x, y + 1) == 'w') Stamp(ink, "shore", p + new Vector3(0, 0, 0.46f), 1, 0, 0.88f);
                 if (At(x, y - 1) == 'w') Stamp(ink, "shore", p + new Vector3(0, 0, -0.46f), 1, Mathf.Pi, 0.82f);
                 if (At(x - 1, y) == 'w') Stamp(ink, "shore", p + new Vector3(-0.49f, 0, 0), 1, -Mathf.Pi / 2, 0.85f);
