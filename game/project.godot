@@ -1,3 +1,11 @@
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
 config_version=5
 
 [application]
@@ -10,9 +18,9 @@ config/features=PackedStringArray("4.7", "C#")
 
 window/size/viewport_width=1920
 window/size/viewport_height=1080
+window/size/mode=2
 window/size/window_width_override=1600
 window/size/window_height_override=900
-window/size/mode=2
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 
@@ -22,7 +30,6 @@ project/assembly_name="Game"
 
 [rendering]
 
-driver/depth_prepass/enable=false
-
 textures/canvas_textures/default_texture_filter=0
+driver/depth_prepass/enable=false
 environment/defaults/default_clear_color=Color(0.039, 0.055, 0.09, 1)
