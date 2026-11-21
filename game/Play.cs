@@ -767,8 +767,8 @@ public partial class Play : Control
         var d = s.Def;
         int dmg = d.Damage * s.Potency / 100, inf = s.InfusionDamage;
         string dmgText = dmg + inf == 0 ? "none" : inf > 0 && dmg > 0 ? $"{dmg} + {inf}" : $"{dmg + inf}";
-        if (s.School == School.Astral && dmg > 0) dmgText = $"{dmg} to {dmg * (100 + Content.LumRampPct) / 100}";
-        if (s.Carrier == Spell.SingularityWell) dmgText = $"{dmg} + {Content.ImpactPer} per foe";
+        if (s.School == School.Astral && dmg > 0) dmgText = $"{dmg} to {dmg * (100 + Content.LumRampPct) / 100}" + (inf > 0 ? $" + {inf}" : "");
+        if (s.Carrier == Spell.SingularityWell) dmgText = $"{dmg} + {Content.ImpactPer} per foe" + (inf > 0 ? $" + {inf}" : "");
         (Texture2D Icon, string Label, string Value)[] rows =
         [
             (Ui.Dmg, "Damage", dmgText), (Ui.Cast, d.Passive ? "Works" : "Cast", $"every {s.Cooldown / (double)Content.Tps:0.##} s"),

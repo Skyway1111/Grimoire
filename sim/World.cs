@@ -1466,8 +1466,8 @@ public sealed class World
                 foreach (var e in hitBodies) { Damage(e, (t.Def.Damage + SiphonPerTile * Math.Min(fuel, SiphonMax)) * pot / 100, School.Tide, null, true); if (!e.Dead) TideBody(e); }
                 break;
             case Spell.LightningBolt: Storm(dmg, m); break;
-            case Spell.Spark or Spell.StaticCage: Storm(dmg, false); break;
-            case Spell.BallLightning: Storm(dmg, false); break;
+            case Spell.StaticCage: Storm(dmg, false); break;
+            case Spell.Spark or Spell.BallLightning: Storm(dmg, false, false, false); break;
             case Spell.TeslaCapacitor: Storm((t.Def.Damage + TeslaPerCharge * fuel) * pot / 100, false, true); if (m) Dynamo(); break;
             case Spell.RimeNova:
                 foreach (int s in hitTiles) FrostTile(s, m);
@@ -2039,7 +2039,8 @@ public sealed class World
 
     /// Direct hits, then Conduct: flood through wet/steam/conduit/spike tiles and soaked, charged, or ironclad bodies.
     /// Everything struck ends up Charged, so the next bolt finds a conductor, and every Tesla Capacitor near it banks a charge.
-    void Storm(int dmg, bool superconductor, bool pierce = false)
+    /// Lightning that runs along the ground (Spark, Ball Lightning) floods through the ground alone, never arcing body to body.
+    void Storm(int dmg, bool superconductor, bool pierce = false, bool air = true)
     {
         stamp++;
         var queue = new List<(int Tile, Enemy? Body)>();
@@ -2091,7 +2092,7 @@ public sealed class World
             else
             {
                 Tile(TileAt(body));
-                foreach (var o in Enemies) if (!o.Dead && !o.Doll && o.Stamp != stamp && o.Conductive && Near(body, o, reach)) Body(o);
+                if (air) foreach (var o in Enemies) if (!o.Dead && !o.Doll && o.Stamp != stamp && o.Conductive && Near(body, o, reach)) Body(o);
             }
         }
         foreach (var e in struck)

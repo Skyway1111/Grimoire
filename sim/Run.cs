@@ -29,7 +29,7 @@ public sealed record WaveResult(int Wave, int Ticks, Stats Stats, string? Error,
         yield return $"wave {Wave + 1}  {head}  {Content.Sec(Ticks)}  kills {s.Kills} ({s.ReactionKills} by reaction)";
         var dmg = Damage().ToArray();
         int total = Math.Max(1, dmg.Sum(d => d.Dealt));
-        if (dmg.Length > 0) yield return "dmg  " + string.Join("  ", dmg.Select(d => $"{d.Name} {100 * d.Dealt / total}%"));
+        if (dmg.Length > 0) yield return $"dmg  {total}: " + string.Join("  ", dmg.Select(d => $"{d.Name} {100 * d.Dealt / total}%"));
         var rx = Enum.GetValues<Reaction>().Where(r => s.Triggers[(int)r] > 0).Select(r => $"{r.Def().Name} x{s.Triggers[(int)r]}").ToArray();
         if (rx.Length > 0) yield return "rx   " + string.Join("  ", rx);
         foreach (var d in Diagnostics()) yield return "lab  " + d;
