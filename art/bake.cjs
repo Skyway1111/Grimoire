@@ -315,7 +315,13 @@ function block(s, center, half, mat = slate, options = {}) {
 }
 
 const kit = { K, bake, block, material, metal, glow, finish, TAU, upright, rotX, rotY, rotZ, mul3, arcPts, slate, darkStone, road, soil, moss, bark, darkIron, silver, bronze, obsidian, gold, ghost, moon, ember, toxic, crimson, bone, blue, dark };
-for (const part of ['terrain', 'flora', 'landmarks', 'towers', 'actors']) require(`./${part}.cjs`)(kit);
+kit.C = require('./crest.cjs')(kit);
+// Each school's file holds its spells' crests and the props its spells leave in the world.
+const parts = ['terrain', 'flora', 'landmarks', 'towers', 'actors', ...['flame', 'tide', 'storm', 'frost', 'iron', 'blight', 'force', 'link', 'time', 'astral'].map(s => `crests/${s}`)];
+for (const part of parts) {
+  // A partial bake skips a part that fails to load, so one file mid-edit does not stop work on another.
+  try { require(`./${part}.cjs`)(kit, kit.C); } catch (e) { if (!only) throw e; console.warn(`skipped ${part}: ${e.message}`); }
+}
 
 const header = [Buffer.from('INK5'), Buffer.from([ramps.length])];
 for (const { finish, list } of ramps)

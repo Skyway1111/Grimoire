@@ -1049,13 +1049,13 @@ public partial class SplatScene : Node3D
             for (int i = 0; i < keys.Length; i++)
             {
                 var at = new Vector3((i - (keys.Length - 1) * 0.5f) * 1.6f, 0, 0);
-                if (Enum.TryParse<School>(keys[i], true, out var school)) Focus(root, school, 1).Position = at + Vector3.Up * 0.8f;
-                else if (keys[i].StartsWith("tower_") && Enum.TryParse(keys[i][6..], true, out school))
+                if (Enum.TryParse<Spell>(keys[i], true, out var spell)) Focus(root, spell, 1).Position = at + Vector3.Up * 0.8f;
+                else if (keys[i].StartsWith("tower_") && Enum.TryParse(keys[i][6..], true, out spell))
                 {
                     var plinth = Model("plinth");
                     plinth.Position = at;
                     root.AddChild(plinth);
-                    Focus(root, school, 0.98f).Position = at + new Vector3(0, 1.44f, -0.06f);
+                    Focus(root, spell, 0.98f).Position = at + new Vector3(0, 1.44f, -0.06f);
                 }
                 else if (keys[i] == "gate")
                 {
@@ -1172,9 +1172,10 @@ public partial class SplatScene : Node3D
             if (IsInstanceValid(ring)) ring.RotateObjectLocal(Vector3.Back, dt * speed);
     }
 
-    static MultiMeshInstance3D Focus(Node3D parent, School school, float size)
+    static MultiMeshInstance3D Focus(Node3D parent, Spell spell, float size)
     {
-        var model = Model(school.ToString().ToLowerInvariant());
+        var school = spell.SchoolOf();
+        var model = Model(spell.Key());
         model.Scale = Vector3.One * size;
         // Rich, deeply saturated Elden-Ring crest hue (no pastel washout!)
         model.SetInstanceShaderParameter("tint", Pal.Of(school, 1).Lerp(Pal.Of(school, 2), 0.72f));
@@ -1191,7 +1192,7 @@ public partial class SplatScene : Node3D
         {
             if (IsInstanceValid(preview)) preview!.QueueFree();
             previewSchool = school;
-            preview = school is { } s ? Focus(stage, s, 0.88f) : null;
+            preview = school is { } s ? Focus(stage, (Spell)((int)s * 5), 0.88f) : null;
         }
         if (preview != null) preview.Position = Tile(tile) + Vector3.Up * 1.18f;
     }
@@ -1214,8 +1215,8 @@ public partial class SplatScene : Node3D
                 var root = new Node3D { Name = $"Pedestal_{t}", Position = Tile(t) };
                 stage.AddChild(root);
                 root.AddChild(Model("plinth"));
-                var focus = Focus(root, socket.Carrier, socket.Resonant ? 1.18f : 0.98f);
-                var infusion = socket.Hybrid ? Focus(root, socket.Infusion!.Value, 0.52f) : null;
+                var focus = Focus(root, (Spell)((int)socket.Carrier * 5), socket.Resonant ? 1.18f : 0.98f);
+                var infusion = socket.Hybrid ? Focus(root, (Spell)((int)socket.Infusion!.Value * 5), 0.52f) : null;
                 MultiMeshInstance3D? halo = null;
                 if (socket.Resonant)
                 {

@@ -1,6 +1,20 @@
 namespace Grimoire;
 
 public enum School { Flame, Tide, Storm, Frost, Iron, Blight, Force, Link, Time, Astral }
+/// Five per school, in school order: (int)spell / 5 is its school. The first of each is the school's foundation.
+public enum Spell
+{
+    DragonsBreath, KilnLance, BrimstoneBrazier, PitchFuse, BackdraftCrucible,
+    TideBasin, SluiceGate, MonsoonSpire, DewBell, MaelstromSiphon,
+    LightningBolt, Spark, BallLightning, StaticCage, TeslaCapacitor,
+    RimeNova, GlacierShelf, IcicleEaves, CryoTomb, AbsoluteZero,
+    CrucibleSpike, CaltropForge, ChainHarpoon, GuillotinePendulum, AnvilBell,
+    OozeTrench, PlagueCenser, SporePod, VitriolVat, PutrefactionNeedle,
+    SingularityWell, GaleBellows, GravityAnchor, OrbitalSling, AetherTrough,
+    FateTether, QuarryEffigy, TwinWaystone, SympatheticChime, MartyrsKnot,
+    HourglassSigil, RewindPendulum, MetronomeSpire, StasisDial, SundialPrism,
+    SolarLens, CoronaSweeper, HeliostatMirror, EclipseMonolith, ChromaticPrism,
+}
 public enum Delivery { Cone, Lob, Bolt, Nova, Spike, Vial, Well, Tether, Sigil, Beam }
 public enum Support { Rapid, Overcharge, Amplify, Lingering, Split, Trigger }
 public enum Reaction { Conduct, Boil, FlashFreeze, Melt, Thaw, Quench, Shatter, RedHot, Detonate, Dilute, Magnetize, Refract, Scatter, Mirror, Echo }
@@ -74,6 +88,10 @@ public static class Content
             "Pierces every foe along the beam", "Prism-monks who bent starlight down narrow stone corridors."),
     ];
     public static SchoolDef Def(this School s) => Schools[(int)s];
+    public static School SchoolOf(this Spell s) => (School)((int)s / 5);
+    /// Its sculpture in the splat catalog.
+    public static string Key(this Spell s) => s.ToString().ToLowerInvariant();
+    public static readonly Spell[] AllSpells = Enum.GetValues<Spell>();
     public static readonly School[] AllSchools = Enum.GetValues<School>();
 
     public static readonly SupportDef[] Supports =
