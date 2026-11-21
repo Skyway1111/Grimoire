@@ -35,7 +35,7 @@ for (let v = 0; v < 5; v++) {
   });
 
   // Marsh lawn: one rolling sod of long grass with worn hollows, a stone or two breaking through.
-  bake('bank' + v, 0.036, (s, b) => {
+  bake('bank' + v, 0.045, (s, b) => {
     s.box([0, -0.17, 0], [0.51, 0.09, 0.56], soil, { bump: [0.02, 11], res: 0.07 });
     s.box([0, -0.10, 0], [0.508, 0.03, 0.558], tuft, { bump: [0.022, 5 + v] });
     for (let i = 0; i < 3; i++)

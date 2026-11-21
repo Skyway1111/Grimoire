@@ -121,7 +121,7 @@ function drop(p, len, thread, light, size = 0.022) {
 }
 
 flora('alder', 0.045, () => {
-  const pads = broadleaf({ trunk: wood, leaves: teal, h: 1.62, r: 0.105, lean: [0.14, -0.08], nb: 6, reach: 0.98, l: 0.031 });
+  const pads = broadleaf({ trunk: wood, leaves: teal, h: 1.62, r: 0.105, lean: [0.14, -0.08], nb: 6, reach: 0.98, l: 0.04 });
   pads.forEach((p, i) => {
     specks(pearl, p.c, p.r, 2, 0.014);
     if (i % 3 === 1) drop(add(p.c, [p.r[0] * 0.5, -p.r[1] * 0.6, 0]), 0.16 + R() * 0.3, moss, moon);
@@ -129,7 +129,7 @@ flora('alder', 0.045, () => {
 });
 
 flora('vesper', 0.045, () => {
-  const pads = broadleaf({ trunk: birch, leaves: violet, h: 1.78, r: 0.095, lean: [-0.13, 0.1], nb: 6, reach: 0.94, l: 0.031, flat: 0.52, droop: 0.3 });
+  const pads = broadleaf({ trunk: birch, leaves: violet, h: 1.78, r: 0.095, lean: [-0.13, 0.1], nb: 6, reach: 0.94, l: 0.04, flat: 0.52, droop: 0.3 });
   pads.forEach((p, i) => {
     specks(rose, p.c, p.r, 3, 0.014);
     for (let j = 0; j < 4; j++) {
@@ -143,7 +143,7 @@ flora('vesper', 0.045, () => {
 });
 
 flora('emberleaf', 0.045, () => {
-  const pads = broadleaf({ trunk: granite, leaves: rust, h: 1.5, r: 0.1, lean: [0.1, 0.13], nb: 7, reach: 1.0, l: 0.031, flat: 0.3 });
+  const pads = broadleaf({ trunk: granite, leaves: rust, h: 1.5, r: 0.1, lean: [0.1, 0.13], nb: 7, reach: 1.0, l: 0.04, flat: 0.3 });
   for (const p of pads) specks(butter, p.c, p.r, 2, 0.014, 0.9);
   for (let i = 0; i < 46; i++) {
     const a = R() * TAU, u = 0.2 + R() * 0.75;

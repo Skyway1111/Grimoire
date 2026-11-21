@@ -15,7 +15,7 @@ public partial class SplatScene : Node3D
     // Detail follows how much of the world one pixel covers. Looked at closely a sculpture is drawn splat for splat;
     // from farther off its splats are merged over cells of about a pixel, so a pixel shows the mean of what lies
     // under it, not whichever small splat happened to fall nearest.
-    static readonly float[] Cells = [0.03f, 0.06f];
+    static readonly float[] Cells = [0.022f, 0.035f, 0.055f];
     static readonly List<(MultiMeshInstance3D Node, MultiMesh[] Levels)> detailed = [];
     static int detail;
 
@@ -39,7 +39,7 @@ public partial class SplatScene : Node3D
     static void SetDetail(float worldPerPixel)
     {
         // (A level holds a little past where it was entered, so a slow zoom does not flicker between two.)
-        int wanted = Cells.Count(cell => worldPerPixel > cell * 0.72f), kept = Cells.Count(cell => worldPerPixel > cell * 0.66f);
+        int wanted = Cells.Count(cell => worldPerPixel > cell * 0.55f), kept = Cells.Count(cell => worldPerPixel > cell * 0.5f);
         if (wanted == detail || wanted < detail && kept == detail) return;
         detail = wanted;
         detailed.RemoveAll(d => !IsInstanceValid(d.Node));
@@ -62,7 +62,7 @@ public partial class SplatScene : Node3D
     }
 
     /// Rows of pixels the 3D view is drawn in, about: each is a whole number of screen pixels. --rows sets it.
-    public static float Rows = 300;
+    public static float Rows = 430;
     /// Field of view of the telephoto lens in degrees; 0 is orthographic. --fov sets it.
     public static float Fov = 24;
     /// --debug view of the resolve pass: 1 shows the surface normals, 2 the air alone.
@@ -122,7 +122,7 @@ public partial class SplatScene : Node3D
     /// how it curves and how its light changes across one footprint, and what the map bakes into it: lantern light,
     /// water bounce, how much of the moon it sees.
     readonly record struct Splat(Transform3D Transform, Vector3 Normal, int Row, int Kind, float Light, float Open, float Bend, Vector3 Slope, float Lamp = 0, float Bounce = 0, float Moon = 1, bool Paved = false);
-    const int Solid = 0, Glow = 3;
+    const int Solid = 0, Foliage = 1, Glow = 3;
     static readonly Color HostileRim = new(0.85f, 0.15f, 0.07f, 0.17f), FrozenRim = new(0.27f, 0.65f, 0.94f, 0.30f);
     readonly Dictionary<int, Node3D> walls = [];
     readonly Dictionary<int, Pedestal> sockets = [];
@@ -438,9 +438,9 @@ public partial class SplatScene : Node3D
         {
             var p = s.Transform.Origin;
             if (above is { } level && (p.Y < level - 0.2f || s.Kind == Solid && s.Normal.Y > 0.8f)) continue;
-            // What glows is fine work: lines and runes keep more of their drawing.
+            // What glows is fine work: lines and runes keep more of their drawing. A blade of grass merges root to tip.
             float spacing = s.Kind == Glow ? cell * 0.5f : cell;
-            var key = (Vector3I)(new Vector3(0.8f * p.X + 0.6f * p.Z, p.Y, 0.8f * p.Z - 0.6f * p.X) / spacing).Floor();
+            var key = (Vector3I)(new Vector3(0.8f * p.X + 0.6f * p.Z, s.Kind == Foliage ? p.Y * 0.2f : p.Y, 0.8f * p.Z - 0.6f * p.X) / spacing).Floor();
             int axis = (int)s.Normal.Abs().MaxAxisIndex();
             int face = axis * 2 + (s.Normal[axis] < 0 ? 1 : 0);
             int tag = s.Row + 256 * (s.Kind + 4 * (face + (s.Paved ? 6 : 0)));
