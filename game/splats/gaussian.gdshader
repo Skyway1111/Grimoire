@@ -265,6 +265,7 @@ void vertex() {
 				if (coat == 2) { glaze_wash = vec3(0.62); glaze_shine = vec3(0.095,0.28,0.38) * (0.12 + t*t) + min(glint * 0.24, vec3(0.55)); }
 				if (coat == 3) glaze_wash = vec3(0.31,0.13,0.12);
 				if (coat == 4) { glaze_wash = vec3(0.34,0.49,0.22); glaze_shine = sky * (0.2 + fresnel); }
+				if (coat == 5) { glaze_wash = vec3(0.1,0.075,0.065); glaze_shine = (sky * 0.9 + min(glint * 0.14, vec3(0.25))) * (0.2 + fresnel); }
 			}
 		}
 		shine += rim.rgb * (rim.a * pow(1.0 - clamp(facing, 0.0, 1.0), 3.0));

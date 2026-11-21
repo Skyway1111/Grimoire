@@ -66,6 +66,7 @@ static void Lab(Level lv, int wave, string spec)
         if (part.StartsWith("wall ")) b.Walls.Add(Xy(part[5..]));
         else if (part.StartsWith("conduit ")) b.Conduits.Add(Xy(part[8..]));
         else { var kv = part.Split('='); b.Pedestals[Xy(kv[0])] = Socket.Parse(kv[1]); }
+    if (b.Error(lv, wave) is { } err && !err.StartsWith("costs")) { Console.WriteLine($"INVALID  {err}"); return; }
     var w = new World(lv, wave, b, lv.Lives);
     while (!w.Done) w.Step();
     foreach (var line in w.Result.Lines()) Console.WriteLine(line);

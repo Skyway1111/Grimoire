@@ -38,6 +38,8 @@ public sealed class Tower
     public int Spot = -1;
     /// Icicles grown, the blade cocked, spores fed, charge banked, light gathered; the sweeper's bearing in tenths of a degree.
     public int Charge, Angle, Creep, Haste;
+    /// Ticks before a sprung trap can spring again.
+    public int Wait;
     /// What its last cast fed on (water drunk, charge spent, light gathered), so a replay of that cast strikes the same.
     public int Fuel;
     /// Static Cage anchors (tiles); Sympathetic Chime: trigger, then receivers.
@@ -469,8 +471,11 @@ public sealed class World
         if (e.Ironclad > 0 && e.MagStamp != -1 - Tick) { e.MagStamp = -1 - Tick; React(Reaction.Magnetize, e); }
         // Ice and stasis hold a foe where it stands: it only slams if a wall is already at its back.
         int left = e.Frozen > 0 || e.Stasis > 0 ? 0 : Back(e, d);
-        if (left > 0 || Level.Neighbors(TileAt(e)).Any(n => Wall[n])) Slam(e, pot);
+        if (Blocked(e, left)) Slam(e, pot);
     }
+
+    /// A shove ends against something: a Stone Wall beside the foe, or a dead end of the road (the spawn gate is open, not a wall).
+    bool Blocked(Enemy e, int left) => left > 0 && Level.Map[TileAt(e)] != Terrain.Spawn || Level.Neighbors(TileAt(e)).Any(n => Wall[n]);
 
     void Slam(Enemy e, int pot)
     {
@@ -754,10 +759,12 @@ public sealed class World
     /// What a tower does every tick, whatever its cooldown: traps spring, wires watch, the sweeper turns, an Anchor holds.
     void Always(Tower t)
     {
+        if (t.Wait > 0) t.Wait--;
         switch (t.Spell)
         {
-            case Spell.IcicleEaves when t.Charge > 0 && t.Spot >= 0 && Enemies.Any(e => !e.Dead && !e.Doll && TileAt(e) == t.Spot):
+            case Spell.IcicleEaves when t.Charge > 0 && t.Wait == 0 && t.Spot >= 0 && Enemies.Any(e => !e.Dead && !e.Doll && TileAt(e) == t.Spot):
                 t.Charge--;
+                t.Wait = IcicleWait;
                 Begin(Level.Center(t.Spot).X, Level.Center(t.Spot).Y);
                 hitTiles.Add(t.Spot);
                 hitBodies.AddRange(Enemies.Where(e => !e.Dead && TileAt(e) == t.Spot));
@@ -1979,7 +1986,7 @@ public sealed class World
             if (o.Frozen > 0) Shatter(o, SlingHit * pot / 100);
             else Damage(o, SlingHit * pot / 100, School.Force);
         }
-        if (left > 0 || Level.Neighbors(TileAt(e)).Any(n => Wall[n]))
+        if (Blocked(e, left))
         {
             Slam(e, pot);
             if (ricochet && !e.Dead) { Move(e, Tile / 2); Slam(e, pot); }

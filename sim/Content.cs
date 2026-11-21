@@ -53,9 +53,9 @@ public static class Content
     // The fifty spells' own numbers.
     public const int FlashDamage = 10, BackdraftPerHeat = 2, SluiceReach = 2, SquallRadius = 1500, SquallTicks = 80, SquallEvery = 20, SiphonPerTile = 3, SiphonMax = 8;
     public const int SparkSpeed = 160, SparkTicks = 28, SparkReach = 300, BallSpeed = 50, BallTicks = 90, BallEvery = 5, BallReach = 700, StaticTicks = 40, TeslaMin = 6, TeslaPerCharge = 4;
-    public const int Icicles = 3, VerticalPct = 150, TombTicks = 40, TombGap = 700, CaltropTicks = 120, CaltropSlowPct = 15, PinTicks = 20, BellReach = 1000;
+    public const int Icicles = 3, IcicleWait = 12, VerticalPct = 150, TombTicks = 40, TombGap = 700, CaltropTicks = 120, CaltropSlowPct = 15, PinTicks = 20, BellReach = 1000;
     public const int OozeCreep = 3, MiasmaTicks = 100, PodBloom = 4, PodReach = 2, VitriolSunder = 3, FumingDamage = 8, RotTicks = 60, RotRate = 3;
-    public const int GaleShove = 2000, SlamDamage = 10, SlingThrow = 3000, SlingHit = 10, EffigyTicks = 100, AnchorTicks = 40, StasisTicks = 40, HasteEvery = 3;
+    public const int GaleShove = 2000, SlamDamage = 10, SlingThrow = 3000, SlingHit = 16, EffigyTicks = 100, AnchorTicks = 40, StasisTicks = 40, HasteEvery = 3;
     public const int SweepStep = 60, RelaySplit = 2, LightPerCast = 5, FanRays = 3;
     public const int MaxTicks = Tps * 60 * 10;
 
@@ -195,7 +195,7 @@ public static class Content
         new("Gravity Anchor", 2000, 40, 0, 35, false, true, true, "High-G pad",
             $"A field of heavy gravity: the Flying inside stay Grounded, and falling blows (Icicle Eaves, Guillotine Pendulum, Crucible Spike) strike {VerticalPct}% as hard.",
             "Crushing Well", "Heavy foes inside lose half their weight against pulls and pushes", "Grounds the Flying it touches"),
-        new("Orbital Sling", 3000, 60, 8, 40, true, false, false, "Living catapult",
+        new("Orbital Sling", 3000, 45, 8, 40, true, false, false, "Living catapult",
             $"Snatches the lightest foe in reach (or an Ironclad one) and bowls it {Tiles(SlingThrow)} tiles back through its own wave, striking every foe it passes and Shattering the Frozen.",
             "Ricochet Throw", "A foe hurled into a Stone Wall rebounds for a second Wall-Slam", "Hurls the lightest foe it touches back through the rest"),
         new("Aether Trough", 3500, 20, 0, 30, false, false, true, "Cloud vacuum",

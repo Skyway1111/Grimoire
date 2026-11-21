@@ -1452,6 +1452,7 @@ public partial class Play : Control
     public void Showcase(Solution s, int waveIndex, double seconds, Vector2I? select, float[]? cam = null)
     {
         waveIndex = Math.Clamp(waveIndex, 0, level.Waves.Length - 1);
+        if (s.For(waveIndex).Error(level, waveIndex) is { } err && !err.StartsWith("costs")) { GD.PushError($"showcase board: {err}"); return; }
         board = s.For(waveIndex).Clone();
         wave = waveIndex;
         foreach (var (start, layout) in s.From)
