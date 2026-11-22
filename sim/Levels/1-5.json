@@ -1,0 +1,59 @@
+{
+  "name": "The Drowned Crown",
+  "hint": "A Tesla Capacitor never strikes first: it banks a charge for every foe your other towers leave Charged nearby, then breaks through any Armor at once. The Hollow King's Ward blocks one blow every 3 s, so strip it first.",
+  "unlocks": [ "TeslaCapacitor", "Amplify" ],
+  "gold": 300,
+  "map": [
+    "TTTTTTTTTTTTTTTTTTTTTT",
+    "T#R#o#I#o##o#o##www##T",
+    "S..............##www#T",
+    "T##R########o#.###w##T",
+    "T#####H###.....#I###RT",
+    "T#ww######.o#o#######T",
+    "T##ww###o.....o#o##o#T",
+    "T#R#w####~~~~~~~.....G",
+    "T#######o.....o###o##T",
+    "T####o###o##.####R###T",
+    "S............o####ww#T",
+    "T##R###o##I######ww##T",
+    "TTTTTTTTTTTTTTTTTTTTTT"
+  ],
+  "waves": [
+    { "groups": [
+      { "enemy": "hollow", "count": 14, "every": 0.45 },
+      { "enemy": "hollow", "count": 14, "every": 0.45, "delay": 3, "spawn": 1 } ] },
+    { "income": 70, "groups": [
+      { "enemy": "warden", "count": 6, "every": 1.6 },
+      { "enemy": "hollow", "count": 24, "every": 0.35, "delay": 2, "spawn": 1 } ] },
+    { "income": 70, "groups": [
+      { "enemy": "juggernaut", "count": 3, "every": 3, "spawn": 1 },
+      { "enemy": "hollow", "count": 24, "every": 0.3 },
+      { "enemy": "wisp", "count": 4, "every": 1.2, "delay": 6 } ] },
+    { "income": 70, "groups": [
+      { "enemy": "hollow", "count": 50, "every": 0.2 },
+      { "enemy": "hollow", "count": 50, "every": 0.2, "delay": 3, "spawn": 1 } ] },
+    { "income": 80, "groups": [
+      { "enemy": "juggernaut", "count": 7, "every": 2.2 },
+      { "enemy": "warden", "count": 16, "every": 1.0, "spawn": 1 } ] },
+    { "income": 80, "groups": [
+      { "enemy": "wisp", "count": 12, "every": 0.8, "spawn": 1 },
+      { "enemy": "hollow", "count": 60, "every": 0.17 } ] },
+    { "income": 90, "groups": [
+      { "enemy": "juggernaut", "count": 9, "every": 1.8, "spawn": 1 },
+      { "enemy": "hollow", "count": 40, "every": 0.2 },
+      { "enemy": "warden", "count": 18, "every": 1.0, "delay": 5 } ] },
+    { "income": 90, "groups": [
+      { "enemy": "hollow", "count": 80, "every": 0.14 },
+      { "enemy": "hollow", "count": 80, "every": 0.14, "delay": 4, "spawn": 1 },
+      { "enemy": "wisp", "count": 12, "every": 0.8, "delay": 8 } ] },
+    { "income": 100, "groups": [
+      { "enemy": "juggernaut", "count": 12, "every": 1.5 },
+      { "enemy": "warden", "count": 24, "every": 0.8, "spawn": 1 },
+      { "enemy": "wisp", "count": 14, "every": 0.7, "delay": 6, "spawn": 1 } ] },
+    { "income": 120, "groups": [
+      { "enemy": "king", "count": 1, "every": 0 },
+      { "enemy": "hollow", "count": 100, "every": 0.4, "delay": 2 },
+      { "enemy": "juggernaut", "count": 8, "every": 2.5, "spawn": 1 },
+      { "enemy": "warden", "count": 14, "every": 1.2, "delay": 4, "spawn": 1 } ] }
+  ]
+}

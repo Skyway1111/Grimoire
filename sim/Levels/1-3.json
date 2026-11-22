@@ -1,46 +1,40 @@
 {
-  "name": "Glass Lake",
-  "hint": "Freeze Soaked foes with Frost, then shatter them with Iron. Juggernaut Armor blocks rapid small hits.",
+  "name": "The Long Weir",
+  "hint": "Ball Lightning glides through foes and stone alike, stripping Wards as it passes. Fired along a straight road it rides with the crowd.",
+  "unlocks": [ "BallLightning", "Rapid" ],
   "gold": 200,
   "map": [
     "TTTTTTTTTTTTTTTTTTTTTT",
-    "TTT##R###TTTTTT###TTTT",
-    "S.....o#####I#####TTTT",
-    "T####.###o###########T",
-    "TT#o.........o####TTTT",
-    "TTT#..~~~~~..#####TTTT",
-    "TT#o..~~~~~..o#wwwTTTT",
-    "TTT#..~~~~~..#wwwwTTTT",
-    "TT#o.........o##wwTTTT",
-    "TTT#########.####TTTTT",
-    "TTTT#######o.......G#T",
-    "TTTTTT###R####o###TTTT",
+    "TTT##R###TTTTT###wwwTT",
+    "TT#R###o#######o###TTT",
+    "S..................#TT",
+    "TTT#o####o####o###.#TT",
+    "TTT##R###I####R###.#TT",
+    "TTT###o####o####o#.#TT",
+    "G...........~~~~~~.oTT",
+    "TT#o#####o####o#####TT",
+    "TTTT###R###H###wwwwTTT",
     "TTTTTTTTTTTTTTTTTTTTTT"
   ],
   "waves": [
-    { "groups": [ { "enemy": "hollow", "count": 16, "every": 0.35 } ] },
+    { "groups": [ { "enemy": "hollow", "count": 24, "every": 0.35 } ] },
     { "income": 60, "groups": [
-      { "enemy": "juggernaut", "count": 3, "every": 2.5 },
-      { "enemy": "hollow", "count": 17, "every": 0.3, "delay": 3 } ] },
+      { "enemy": "warden", "count": 10, "every": 1.3 },
+      { "enemy": "hollow", "count": 20, "every": 0.3, "delay": 3 } ] },
     { "income": 60, "groups": [
-      { "enemy": "juggernaut", "count": 7, "every": 2 },
-      { "enemy": "hollow", "count": 33, "every": 0.25, "delay": 1 } ] },
-    { "income": 60, "groups": [
-      { "enemy": "wisp", "count": 14, "every": 0.6 },
-      { "enemy": "hollow", "count": 23, "every": 0.3, "delay": 2 } ] },
+      { "enemy": "hollow", "count": 40, "every": 0.22 },
+      { "enemy": "wisp", "count": 5, "every": 1.0, "delay": 4 } ] },
+    { "income": 60, "groups": [ { "enemy": "warden", "count": 26, "every": 0.67 } ] },
     { "income": 70, "groups": [
-      { "enemy": "juggernaut", "count": 10, "every": 1.5 },
-      { "enemy": "warden", "count": 5, "every": 2, "delay": 3 } ] },
+      { "enemy": "hollow", "count": 50, "every": 0.18 },
+      { "enemy": "wisp", "count": 8, "every": 0.9, "delay": 4 } ] },
     { "income": 70, "groups": [
-      { "enemy": "tideborn", "count": 8, "every": 1.5 },
-      { "enemy": "hollow", "count": 38, "every": 0.2, "delay": 2 } ] },
+      { "enemy": "warden", "count": 18, "every": 1.1 },
+      { "enemy": "hollow", "count": 40, "every": 0.2, "delay": 5 },
+      { "enemy": "wisp", "count": 6, "every": 1.2, "delay": 12 } ] },
     { "income": 80, "groups": [
-      { "enemy": "juggernaut", "count": 13, "every": 1.2 },
-      { "enemy": "wisp", "count": 13, "every": 0.8, "delay": 4 } ] },
-    { "income": 90, "groups": [
-      { "enemy": "juggernaut", "count": 11, "every": 1.5 },
-      { "enemy": "hollow", "count": 54, "every": 0.2 },
-      { "enemy": "warden", "count": 8, "every": 1.5, "delay": 5 },
-      { "enemy": "wisp", "count": 11, "every": 1, "delay": 8 } ] }
+      { "enemy": "warden", "count": 39, "every": 0.46 },
+      { "enemy": "hollow", "count": 78, "every": 0.13, "delay": 4 },
+      { "enemy": "wisp", "count": 13, "every": 0.69, "delay": 10 } ] }
   ]
 }

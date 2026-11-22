@@ -8,6 +8,7 @@ public partial class Title : Control
 {
     public Action<string>? Pick;
     readonly List<Tile> menuItems = [], chapters = [];
+    readonly List<(float Y, string Text)> heads = [];
     Tile backBtn = null!;
     Control ink = null!;
     Modal modal = null!;
@@ -40,9 +41,8 @@ public partial class Title : Control
 
         foreach (var id in Level.All)
         {
-            int index = chapters.Count;
             var lv = Level.Load(id);
-            var entry = new Tile { Click = () => Pick?.Invoke(id), Paint = c => Chapter(c, lv, index) };
+            var entry = new Tile { Click = () => Pick?.Invoke(id), Paint = c => Chapter(c, lv) };
             AddChild(entry);
             chapters.Add(entry);
         }
@@ -72,7 +72,7 @@ public partial class Title : Control
         {
             var nextLv = Level.Load(nextId);
             int idx = Array.IndexOf(ids, nextId);
-            entries.Add((anyCleared ? "CONTINUE" : "PLAY", anyCleared ? $"{Play.Roman(idx + 1)} · {nextLv.Name}" : null, true, () => Pick?.Invoke(nextId)));
+            entries.Add((anyCleared ? "CONTINUE" : "PLAY", anyCleared && Level.Place(nextId) is { } at ? $"{Content.Roman(at.Act)}.{at.Stage} · {nextLv.Name}" : null, true, () => Pick?.Invoke(nextId)));
             entries.Add(("LEVELS", null, false, () => SetView(true)));
         }
         else
@@ -110,13 +110,19 @@ public partial class Title : Control
             menuItems[i].Position = new Vector2(Left, y0 + i * 64);
             menuItems[i].Size = new Vector2(MenuWidth, 54);
         }
-        float cy0 = Size.Y * 0.43f;
-        for (int i = 0; i < chapters.Count; i++)
+        // Each act's levels under its own heading.
+        float y = Size.Y * 0.43f;
+        int act = 0;
+        heads.Clear();
+        foreach (var (id, i) in Level.All.Select((id, i) => (id, i)))
         {
-            chapters[i].Position = new Vector2(Left, cy0 + i * 66);
+            int a = Level.Place(id)!.Value.Act;
+            if (a != act) { y += act == 0 ? 0 : 40; heads.Add((y - 18, $"Act {Content.Roman(a)}    {Content.Acts[a - 1]}")); act = a; }
+            chapters[i].Position = new Vector2(Left, y);
             chapters[i].Size = new Vector2(ChapterWidth, 58);
+            y += 66;
         }
-        backBtn.Position = new Vector2(Left, cy0 + chapters.Count * 66 + 18);
+        backBtn.Position = new Vector2(Left, y + 18);
         backBtn.Size = new Vector2(160, 48);
         ink.QueueRedraw();
     }
@@ -163,7 +169,7 @@ public partial class Title : Control
         ink.DrawString(Ui.Display, new Vector2(Left - 5, header + 79), "Grimoire", fontSize: 103, modulate: Ui.Text);
         ink.DrawLine(new Vector2(Left, header + 112), new Vector2(Left + ChapterWidth, header + 112), Ui.GoldDim, 1);
         if (pickingLevels)
-            ink.DrawString(Ui.Display, new Vector2(Left, s.Y * 0.43f - 18), "Act I    The Drowned Vale", fontSize: 19, modulate: Ui.GoldBright);
+            foreach (var (y, text) in heads) ink.DrawString(Ui.Display, new Vector2(Left, y), text, fontSize: 19, modulate: Ui.GoldBright);
     }
 
     static void MenuRow(Tile tile, string label, string? sub, bool primary)
@@ -183,7 +189,7 @@ public partial class Title : Control
         }
     }
 
-    static void Chapter(Tile tile, Level lv, int index)
+    static void Chapter(Tile tile, Level lv)
     {
         bool cleared = Save.D.Best.TryGetValue(lv.Id, out var best);
         bool next = !cleared && Level.All.FirstOrDefault(id => !Save.D.Best.ContainsKey(id)) == lv.Id;
@@ -191,7 +197,7 @@ public partial class Title : Control
         tile.DrawRect(new Rect2(Vector2.Zero, tile.Size), new Color("0e1c29").Lerp(new Color("203746"), h));
         tile.DrawRect(new Rect2(0, 0, next ? 4 : 2, y), next ? Ui.GoldBright : Ui.GoldDim.Lerp(Ui.GoldBright, h));
         tile.DrawLine(new Vector2(58, 12), new Vector2(58, y - 12), Ui.GoldDim with { A = 0.8f });
-        tile.DrawString(Ui.Display, new Vector2(2, y * 0.5f + 7), Play.Roman(index + 1), HorizontalAlignment.Center, 56, 20, Ui.GoldBright);
+        tile.DrawString(Ui.Display, new Vector2(2, y * 0.5f + 7), Content.Roman(Level.Place(lv.Id)!.Value.Stage), HorizontalAlignment.Center, 56, 20, Ui.GoldBright);
         tile.DrawString(Ui.Display, new Vector2(74, y * 0.5f + 7), lv.Name, fontSize: 20, modulate: Ui.Text);
         string stat = cleared ? $"Cleared · {best!.Gold}g" : $"{lv.Waves.Length} waves";
         tile.DrawString(Ui.Body, new Vector2(w - 262, y * 0.5f + 6), stat, HorizontalAlignment.Right, 225, 16, cleared ? Ui.Good : next ? Ui.GoldBright : Ui.TextDim);

@@ -1,1 +1,8 @@
-[ { "wave": 1, "pedestals": { "6,2": "Blight+Flame", "9,3": "Iron+Blight" } }, { "wave": 3, "pedestals": { "6,2": "Blight+Flame", "9,3": "Iron+Blight", "3,8": "Force+Tide" } }, { "wave": 5, "pedestals": { "6,2": "Blight+Flame", "9,3": "Iron+Blight", "3,6": "Flame+Force", "3,8": "Force+Tide" } }, { "wave": 6, "pedestals": { "6,2": "Blight+Flame", "9,3": "Iron+Blight", "3,6": "Flame+Force", "3,8": "Force+Tide", "14,11": "Blight+Flame/Trigger" } } ]
+[
+  {"wave": 1, "pedestals": {"19,7": "BallLightning", "11,6": "LightningBolt"}},
+  {"wave": 2, "pedestals": {"19,7": "BallLightning", "11,6": "LightningBolt", "14,8": "LightningBolt"}},
+  {"wave": 4, "pedestals": {"19,7": "BallLightning", "11,6": "LightningBolt", "14,8": "LightningBolt", "16,6": "BallLightning"}},
+  {"wave": 5, "pedestals": {"19,7": "BallLightning", "11,6": "Spark+LightningBolt", "14,8": "LightningBolt", "16,6": "BallLightning", "9,8": "LightningBolt"}},
+  {"wave": 6, "pedestals": {"19,7": "BallLightning", "11,6": "Spark+LightningBolt", "14,8": "LightningBolt", "16,6": "BallLightning", "9,8": "LightningBolt", "9,4": "LightningBolt"}},
+  {"wave": 7, "pedestals": {"19,7": "BallLightning", "11,6": "Spark+LightningBolt", "14,8": "LightningBolt", "16,6": "BallLightning", "9,8": "LightningBolt", "9,4": "LightningBolt", "6,6": "BallLightning"}}
+]

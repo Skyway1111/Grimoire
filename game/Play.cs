@@ -91,14 +91,15 @@ public partial class Play : Control
         lastResult = null; acc = 0; view.Hover = -1;
         replay = replaySolution;
         if (replay != null) { board = replay.For(0).Clone(); BeginOrRetry(); }
-        string stage = level.Id.StartsWith("1-") ? level.Id[2..] : level.Id;
-        banner = (level.Name.ToUpperInvariant(), $"Act I · Level {stage}", clock);
+        banner = (level.Name.ToUpperInvariant(), Chapter, clock);
+        for (int i = 0; i < cards.Count; i++) cards[i].Visible = level.Schools.Contains((School)i);
+        wallBtn.Visible = level.Walls;
+        CloseFan();
         CloseModal();
         Layout();
     }
 
-    internal static string Roman(int n) => n switch { 1 => "I", 2 => "II", 3 => "III", 4 => "IV", 5 => "V", _ => n.ToString() };
-    string Chapter => $"Act I · {level.Name}";
+    string Chapter => Level.Place(level.Id) is { } p ? $"Act {Content.Roman(p.Act)} · Level {p.Stage}" : level.Name;
 
     // ---------- layout ----------
 
@@ -276,19 +277,35 @@ public partial class Play : Control
 
     void LayoutCards()
     {
-        float toolW = 104, x0 = 64, x1 = bottom.Size.X - 64 - toolW - 28, w = (x1 - x0 - RingGap) / cards.Count;
-        for (int i = 0; i < cards.Count; i++) { cards[i].Position = new Vector2(x0 + i * w + (i >= 5 ? RingGap : 0), 10); cards[i].Size = new Vector2(w, BottomH - 18); }
-        wallBtn.Position = new Vector2(x1 + 28, 10); wallBtn.Size = new Vector2(toolW, BottomH - 18);
+        // Card width is the full bar's; what this level shows sits centred, the Wall after it.
+        const float toolW = 104, toolGap = 28;
+        float w = (bottom.Size.X - 128 - RingGap - toolGap - toolW) / cards.Count;
+        var shown = cards.Where(c => c.Visible).ToList();
+        bool rings = Ring(0) != null && Ring(5) != null;
+        float x = (bottom.Size.X - shown.Count * w - (rings ? RingGap : 0) - (wallBtn.Visible ? toolGap + toolW : 0)) / 2;
+        foreach (var c in shown)
+        {
+            if (rings && c == Ring(5)) x += RingGap;
+            c.Position = new Vector2(x, 10); c.Size = new Vector2(w, BottomH - 18);
+            x += w;
+        }
+        wallBtn.Position = new Vector2(x + toolGap, 10); wallBtn.Size = new Vector2(toolW, BottomH - 18);
         LayoutFan();
     }
+
+    /// The first shown card of a ring: material schools from 0, esoteric from 5.
+    Tile? Ring(int from) => cards.Skip(from).Take(5).FirstOrDefault(c => c.Visible);
+    /// A school's spells this level has unlocked.
+    Spell[] Unlocked(School s) => Content.SpellsOf(s).Where(level.Spells.Contains).ToArray();
 
     /// Opens a school's fan of spells over the bar with the spell last used from it in hand; asked again, steps through them.
     void OpenFan(School s)
     {
-        var spells = Content.SpellsOf(s).ToArray();
+        if (!level.Schools.Contains(s)) return;
+        var spells = Unlocked(s);
         if (fan == s) { SetBrush(spells[(Array.IndexOf(spells, brush ?? spells[^1]) + 1) % spells.Length]); return; }
         fan = s;
-        SetBrush(brush is { } b && b.SchoolOf() == s ? b : lastSpell.GetValueOrDefault(s, s.Foundation()));
+        SetBrush(brush is { } b && b.SchoolOf() == s ? b : lastSpell.TryGetValue(s, out var last) && spells.Contains(last) ? last : spells[0]);
         BuildFan();
     }
     readonly Dictionary<School, Spell> lastSpell = [];
@@ -301,7 +318,7 @@ public partial class Play : Control
         fanCards.Clear();
         fanPanel.Visible = fan != null;
         if (fan is not { } school) return;
-        foreach (var spell in Content.SpellsOf(school))
+        foreach (var spell in Unlocked(school))
         {
             var sp = spell;
             var t = new Tile { Paint = t => SpellCard(t, sp), Click = () => { SetBrush(sp); CloseFan(); } };
@@ -315,7 +332,7 @@ public partial class Play : Control
     {
         if (fan is not { } s || cards.Count == 0) return;
         var card = cards[(int)s];
-        float w = 5 * FanW + 4 * 10 + 36, h = FanH + 70;
+        float w = fanCards.Count * (FanW + 10) + 26, h = FanH + 70;
         float x = Mathf.Clamp(card.Position.X + card.Size.X / 2 - w / 2, Pad, Size.X - w - Pad);
         fanPanel.Position = new Vector2(x, Size.Y - BottomH - h - 4);
         fanPanel.Size = fanHeader.Size = new Vector2(w, h);
@@ -343,10 +360,9 @@ public partial class Play : Control
         c.DrawLine(new Vector2(0, 0), new Vector2(w, 0), Ui.GoldDim, 1);
         Ui.Star(c, new Vector2(32, BottomH / 2f), 5, Ui.Gold);
         Ui.Star(c, new Vector2(w - 32, BottomH / 2f), 5, Ui.Gold);
-        float midGap = (cards[4].Position.X + cards[4].Size.X + cards[5].Position.X) / 2;
-        c.DrawLine(new Vector2(midGap, 24), new Vector2(midGap, BottomH - 24), Ui.GoldDim with { A = 0.55f }, 1);
-        float toolGap = (cards[9].Position.X + cards[9].Size.X + wallBtn.Position.X) / 2;
-        c.DrawLine(new Vector2(toolGap, 24), new Vector2(toolGap, BottomH - 24), Ui.GoldDim with { A = 0.55f }, 1);
+        void Rule(float x) => c.DrawLine(new Vector2(x, 24), new Vector2(x, BottomH - 24), Ui.GoldDim with { A = 0.55f }, 1);
+        if (Ring(0) != null && Ring(5) is { } esoteric) Rule(esoteric.Position.X - RingGap / 2);
+        if (wallBtn.Visible) Rule(wallBtn.Position.X - 14);
     }
 
     /// The price line every card ends on: a coin and the number, red when the purse is short.
@@ -364,7 +380,7 @@ public partial class Play : Control
     void Card(Tile t, School s)
     {
         var held = brush is { } b && b.SchoolOf() == s ? b : (Spell?)null;
-        int towerCost = held is { } hs ? TowerCost(hs) : Content.SpellsOf(s).Min(TowerCost);
+        int towerCost = held is { } hs ? TowerCost(hs) : Unlocked(s).Min(TowerCost);
         bool sel = held != null || fan == s, poor = held != null && Gold < towerCost;
         t.Selected = sel;
         float lift = t.Hot * 3, cx = t.Size.X / 2;
@@ -692,10 +708,10 @@ public partial class Play : Control
     void RefreshInspector()
     {
         var mouse = GetGlobalMousePosition();
-        int hoverCard = cards.FindIndex(c => c.GetGlobalRect().HasPoint(mouse));
+        int hoverCard = cards.FindIndex(c => c.Visible && c.GetGlobalRect().HasPoint(mouse));
         int hoverSpell = fanCards.FindIndex(c => c.GetGlobalRect().HasPoint(mouse));
-        Spell? showSpell = hoverSpell >= 0 ? Content.SpellsOf(fan!.Value).ElementAt(hoverSpell) : hoverCard < 0 ? brush : null;
-        var showTool = wallBtn.GetGlobalRect().HasPoint(mouse) ? Tool.Wall : tool;
+        Spell? showSpell = hoverSpell >= 0 ? Unlocked(fan!.Value)[hoverSpell] : hoverCard < 0 ? brush : null;
+        var showTool = wallBtn.Visible && wallBtn.GetGlobalRect().HasPoint(mouse) ? Tool.Wall : tool;
         int hoverPad = view.Hover >= 0 && board.Pedestals.ContainsKey(view.Hover) && selected < 0 && brush == null ? view.Hover : -1;
         string key = selected >= 0 && board.Pedestals.TryGetValue(selected, out var ss) ? $"sock{selected}{ss}{Gold}"
             : showSpell is { } shown ? $"spell{(int)shown}/{Gold}"
@@ -832,8 +848,8 @@ public partial class Play : Control
         Texture2D? infIcon = inf is not { } y ? null : s.Hybrid ? Ui.Icon24[y.SchoolOf()] : Ui.SpellIcon(y);
         Slot("INFUSION", infName, infIcon,
             editable ? () => Picker(t, "infusion") : null, editable && inf != null ? () => Apply(t, s with { Infusion = null }, "remove") : null);
-        Slot("SUPPORT", s.A?.ToString() ?? "Add support", s.A is { } a ? Ui.SupportIcon[a] : null, editable ? () => Picker(t, "a") : null, editable && s.A != null ? () => Apply(t, s with { A = null }, "remove") : null);
-        Slot("SUPPORT", s.B?.ToString() ?? "Add support", s.B is { } b2 ? Ui.SupportIcon[b2] : null, editable ? () => Picker(t, "b") : null, editable && s.B != null ? () => Apply(t, s with { B = null }, "remove") : null);
+        if (level.Supports.Length > 0) Slot("SUPPORT", s.A?.ToString() ?? "Add support", s.A is { } a ? Ui.SupportIcon[a] : null, editable ? () => Picker(t, "a") : null, editable && s.A != null ? () => Apply(t, s with { A = null }, "remove") : null);
+        if (level.Supports.Length > 0) Slot("SUPPORT", s.B?.ToString() ?? "Add support", s.B is { } b2 ? Ui.SupportIcon[b2] : null, editable ? () => Picker(t, "b") : null, editable && s.B != null ? () => Apply(t, s with { B = null }, "remove") : null);
         if (s.Carrier == Spell.EclipseMonolith)
             Slot("AIM  ·  [ / ]", Bearings[s.Aim], null, editable && Prep ? () => Apply(t, s with { Aim = (s.Aim + 1) % 8 }, "socket") : null,
                 editable && Prep ? () => Apply(t, s with { Aim = (s.Aim + 7) % 8 }, "socket") : null);
@@ -920,7 +936,7 @@ public partial class Play : Control
         RuleRow();
         Para($"{d.Essence}.");
         Caption("Spells");
-        foreach (var sp in Content.SpellsOf(s))
+        foreach (var sp in Unlocked(s))
         {
             var spell = sp;
             int cost = TowerCost(spell);
@@ -963,10 +979,12 @@ public partial class Play : Control
     void InspectLevel()
     {
         Heading(level.Name.ToUpperInvariant());
-        string chapter = level.Id.StartsWith("1-") ? level.Id[2..] : level.Id;
-        Caption($"Act I · Level {chapter}", Ui.TextDim, HorizontalAlignment.Center);
+        Caption(Chapter, Ui.TextDim, HorizontalAlignment.Center);
         RuleRow();
-        if (level.Hint != null) { Para(level.Hint, 16); RuleRow(); }
+        var fresh = level.NewSpells.Select(x => x.Def().Name).Concat(level.NewSupports.Select(x => x.ToString())).ToArray();
+        if (fresh.Length > 0) Para($"New: {string.Join(", ", fresh)}.", 16);
+        if (level.Hint != null) Para(level.Hint, 16);
+        if (fresh.Length > 0 || level.Hint != null) RuleRow();
         Approaching();
     }
 
@@ -1060,7 +1078,7 @@ public partial class Play : Control
             var grid = new GridContainer { Columns = 1 };
             grid.AddThemeConstantOverride("v_separation", 6);
             body.AddChild(grid);
-            foreach (var x in Enum.GetValues<Support>())
+            foreach (var x in level.Supports)
             {
                 var result = slot == "a" ? s with { A = x } : s with { B = x };
                 bool poor = result.Cost - s.Cost > Gold, current = equipped == x, invalid = result.Error != null;
@@ -1090,14 +1108,18 @@ public partial class Play : Control
         });
     }
 
-    /// Structured infusion picker: Mastery upgrade, same-school Resonances, and the 9 other school Elements.
+    /// Structured infusion picker: Mastery upgrade, same-school Resonances, and the other unlocked schools' Elements.
     void InfusionPicker(int t)
     {
         var s = board.Pedestals[t];
         var probe = s with { Infusion = s.School == School.Flame ? Spell.TideBasin : Spell.DragonsBreath, A = null, B = null };
         bool passiveOnly = probe.Error != null;
-        float w = passiveOnly ? 640 : 1080;
-        float h = passiveOnly ? (s.Infusion != null ? 310 : 258) : (s.Infusion != null ? 746 : 696);
+        Spell[] res = passiveOnly ? [] : Unlocked(s.School).Where(x => x != s.Carrier).ToArray();
+        School[] hyb = passiveOnly ? [] : level.Schools.Where(x => x != s.School).ToArray();
+        bool masteryOnly = res.Length + hyb.Length == 0;
+        static float Rows(int n, int cols, float h) => n == 0 ? 0 : (n + cols - 1) / cols is var r ? r * h + (r - 1) * 8 + 10 : 0;
+        float w = masteryOnly ? 640 : 1080;
+        float h = (masteryOnly ? 258 : 195 + Rows(res.Length, 2, 74) + (hyb.Length > 0 ? 27 + Rows(hyb.Length, 3, 94) : 0)) + (s.Infusion != null ? 52 : 0);
         OpenModal("picker", w, h, body =>
         {
             body.AddThemeConstantOverride("separation", 10);
@@ -1128,17 +1150,16 @@ public partial class Play : Control
             mTile.Click = () => { if (Apply(t, mResult, "socket")) CloseModal(); };
             body.AddChild(mTile);
 
-            if (passiveOnly)
-            {
-                body.AddChild(Ui.Label($"{s.Def.Name} is passive and can only be upgraded with Mastery.", 15, Ui.TextDim, null, HorizontalAlignment.Center));
-            }
-            else
+            if (masteryOnly)
+                body.AddChild(Ui.Label(passiveOnly ? $"{s.Def.Name} is passive and can only be upgraded with Mastery." : "Other infusions open as more spells are unlocked.",
+                    15, Ui.TextDim, null, HorizontalAlignment.Center));
+            if (res.Length > 0)
             {
                 // 2. Same-school Resonance cards (the other 4 spells in this school)
                 var resGrid = new GridContainer { Columns = 2 };
                 resGrid.AddThemeConstantOverride("h_separation", 12);
                 resGrid.AddThemeConstantOverride("v_separation", 8);
-                foreach (var sp in Content.SpellsOf(s.School).Where(x => x != s.Carrier))
+                foreach (var sp in res)
                 {
                     var spell = sp;
                     var result = s with { Infusion = spell };
@@ -1160,13 +1181,15 @@ public partial class Play : Control
                     resGrid.AddChild(opt);
                 }
                 body.AddChild(resGrid);
-
+            }
+            if (hyb.Length > 0)
+            {
                 // 3. Cross-school Hybrid elements (one card per other school, never duplicate trap spells)
                 body.AddChild(Ui.Label($"ADD ANOTHER ELEMENT  ·  TRIGGERS AFTER {s.Def.Name.ToUpperInvariant()}  ·  -25% DAMAGE, 25% SLOWER", 12, Ui.TextDim, Ui.Caps));
                 var hybGrid = new GridContainer { Columns = 3 };
                 hybGrid.AddThemeConstantOverride("h_separation", 12);
                 hybGrid.AddThemeConstantOverride("v_separation", 8);
-                foreach (var sc in Content.AllSchools.Where(x => x != s.School))
+                foreach (var sc in hyb)
                 {
                     var school = sc;
                     var foundation = school.Foundation();
@@ -1207,7 +1230,7 @@ public partial class Play : Control
         });
     }
 
-    /// All fifty spells grouped by school for swapping a tower's main spell.
+    /// Every unlocked spell, grouped by school, for swapping a tower's main spell.
     void CarrierPicker(int t)
     {
         var s = board.Pedestals[t];
@@ -1218,25 +1241,28 @@ public partial class Play : Control
             return Ui.Link($"[b]{d.Name.ToUpperInvariant()}[/b]  [color=#{Ui.Hex(Ui.TextDim)}]{spell.SchoolOf()} · {d.Verb} · {stats}[/color]\n" +
                 (error != null ? $"[color=#{Ui.Hex(Ui.Red)}]{error}.[/color]" : d.Text));
         }
-        OpenModal("picker", 1010, 700, body =>
+        var schools = level.Schools;
+        int rows = schools.Max(x => Unlocked(x).Length);
+        OpenModal("picker", Math.Max(600, schools.Length * 98 + 32), 700 - (5 - rows) * 98, body =>
         {
             body.AddChild(Ui.Label("CHANGE MAIN SPELL", 22, Ui.Text, Ui.Display, HorizontalAlignment.Center));
             var note = Ui.Rich("", 15, Ui.Text);
             note.Text = Preview(s.Carrier, null);
             note.CustomMinimumSize = new Vector2(0, 64);
-            var grid = new GridContainer { Columns = 10 };
+            var grid = new GridContainer { Columns = schools.Length, SizeFlagsHorizontal = SizeFlags.ShrinkCenter };
             grid.AddThemeConstantOverride("h_separation", 6); grid.AddThemeConstantOverride("v_separation", 6);
-            foreach (var school in Content.AllSchools)
+            foreach (var school in schools)
             {
                 var head = new Control { CustomMinimumSize = new Vector2(92, 28), MouseFilter = MouseFilterEnum.Ignore };
                 var sc = school;
                 head.Draw += () => head.DrawString(Ui.Display, new Vector2(0, 20), sc.Def().Name.ToUpperInvariant(), HorizontalAlignment.Center, head.Size.X, 13, Pal.Of(sc, 2).Lerp(Ui.Text, 0.3f));
                 grid.AddChild(head);
             }
-            for (int row = 0; row < 5; row++)
-                foreach (var school in Content.AllSchools)
+            for (int row = 0; row < rows; row++)
+                foreach (var school in schools)
                 {
                     var spell = (Spell)((int)school * 5 + row);
+                    if (!level.Spells.Contains(spell)) { grid.AddChild(new Control { CustomMinimumSize = new Vector2(92, 92), MouseFilter = MouseFilterEnum.Ignore }); continue; }
                     var result = s with { Carrier = spell, Aim = spell == Spell.EclipseMonolith ? s.Aim : 0 };
                     if (result.Infusion is { } inf) result = result with { Infusion = NormalizeInfusion(result, inf) };
                     if (result.Error != null) result = result with { A = result.A == Support.Split ? null : result.A, B = result.B == Support.Split ? null : result.B };

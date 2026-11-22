@@ -25,6 +25,19 @@ Ordered so players trigger real reactions on Level 1-1 and every new Act retroac
 | **VIII** | **Link** | `Mirror` | Split lanes & distant islands | Multi-lane waves; sharing reactions across separated paths |
 | **IX** | **Time** | `Echo` | Fast rush lanes & boss gauntlets | Extending statuses (50% dilation), repeating reactions, compressing damage past Armor |
 | **X** | **Astral** | `Refract`, `Scatter` | Reflective corridors & glass sanctums | Capstone: `Chromatic Prism` borrows Ice, Ember, Steam, and Iron from Acts I–IX |
+| **XI** | Hidden act, 3 of the hardest levels we can possibly create. Still multiple solutions but needing to use just about every interaction in the game and in the right order.
+
+### Act I — The Drowned Vale (Storm)
+
+Lightning chains only through water and iron (Charged foes feed the Tesla but do not conduct), so where the springs lie decides where a bolt is worth casting. Levels list what they unlock in `"unlocks"`.
+
+| Level | Unlocks | Map lesson | New foe |
+|---|---|---|---|
+| **1-1 First Rain** | `Lightning Bolt` | Spring pools on a three-lane causeway: towers beside the water chain whole packs; towers by the gate shoot dry foes one at a time. | Hollow |
+| **1-2 The Cistern Halls** | `Spark` | Three 5×5 halls: Sparks die in the open and ricochet in channels, so Stone Walls folding a hall multiply them (Forking Pinball most of all). | Wisp |
+| **1-3 The Long Weir** | `Ball Lightning`, `Rapid` | Two long straights; the weir lies just past a corner, and an orb fired from the pad in line behind it rides the crowd over the water. | Warden |
+| **1-4 The Switchback** | `Static Cage`, `Overcharge` | Three lanes two tiles apart: a wire between pads in one column crosses two lanes, and any tower nearer than the partner steals the anchor. | Juggernaut |
+| **1-5 The Drowned Crown** | `Tesla Capacitor`, `Amplify` | Two gates meet at a spring reservoir. The Hollow King walks first and his court catches up around him: the Charged crowd is the Tesla's fuel. | Hollow King |
 
 ---
 
@@ -64,9 +77,10 @@ With 50 geometry-driven spells, map shape is the primary puzzle lever:
 ## Pre-Content Engineering Checklist
 
 Small foundation items to land before authoring the 50-level campaign:
-1. **HUD unlock gating:** Respect `lv.Schools`, `lv.Walls`, and per-spell unlocks in `Play.cs` (hide `Wall` on 1-tile corridor maps where it can't be placed; hide locked schools/spells so Act I starts uncluttered).
-2. **Adjacent-road preview (`t.Spot`):** Highlight the road tile targeted by `Icicle Eaves`, `Guillotine Pendulum`, `Ooze Trench`, `Pitch Fuse`, `Spore Pod`, `Sundial Prism`, and `Quarry Effigy` when hovering or selecting them.
-3. **Data-driven Acts & biomes:** Replace hardcoded `"Act I"` / `"The Drowned Vale"` in `Title.cs` and `Play.cs` with an Act list (10 Acts × 5 levels) and per-Act visual lighting/terrain palettes.
-4. **Tower balance pass via `sim sweep`:**
+1. **Adjacent-road preview (`t.Spot`):** Highlight the road tile targeted by `Icicle Eaves`, `Guillotine Pendulum`, `Ooze Trench`, `Pitch Fuse`, `Spore Pod`, `Sundial Prism`, and `Quarry Effigy` when hovering or selecting them.
+2. **Per-Act biomes:** a lighting/terrain palette per Act (Act names live in `Content.Acts`).
+3. **Tower balance pass via `sim sweep`:**
    - Watch single-pad Hybrid compression (`Blight+Flame`, `Storm+Tide`) vs. 2-tower setups so Hybrids stay a tradeoff rather than a strict upgrade.
    - Audit thinner/niche spells (`Aether Trough`, `Gravity Anchor`, `Metronome Spire`) against real Act maps and buff, merge, or rework any that fail to earn pick share.
+   - `Split` triples an aimed spell's output for 30 gold (three full-strength casts); a potency cut bites unevenly on small hits (Spark's 5). Kept out of Act I until reworked.
+   - `Overcharge` costs nothing on passive spells: `Static Cage` zaps every crossing whatever its cooldown, so it takes the 2.5× for free.

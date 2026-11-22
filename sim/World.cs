@@ -26,7 +26,7 @@ public sealed class Enemy
     public bool Flying => Def.Flying && Grounded == 0;
     public bool Doll => Proxy != null;
     public int Armor => Math.Max(0, Def.Armor - Sunder - (Blighted > 0 ? BlightCorrode : 0));
-    public bool Conductive => Frozen == 0 && (Soaked > 0 || Charged > 0 || Ironclad > 0);
+    public bool Conductive => Frozen == 0 && (Soaked > 0 || Ironclad > 0);
 }
 
 public sealed class Tower
@@ -79,7 +79,7 @@ public sealed class Stats
     public static readonly int NReactions = Enum.GetValues<Reaction>().Length;
     public readonly int[] School = new int[Schools.Length], SchoolBlocked = new int[Schools.Length];
     public readonly int[] Reaction = new int[NReactions], ReactionBlocked = new int[NReactions], Triggers = new int[NReactions];
-    public int Kills, ReactionKills, Leaks, LivesLost, Warded, Reactions;
+    public int Kills, ReactionKills, Leaks, LivesLost, LeakedHp, Warded, Reactions;
     public readonly SortedDictionary<string, int> Leaked = new();
 }
 
@@ -455,6 +455,7 @@ public sealed class World
         e.Dead = true;
         Stats.Leaks++;
         Stats.LivesLost += e.Def.Lives;
+        Stats.LeakedHp += e.Hp;
         Stats.Leaked[e.Def.Name] = Stats.Leaked.GetValueOrDefault(e.Def.Name) + 1;
         Fx.Add(new(FxKind.Leak, e.X, e.Y, e.X, e.Y, e.Def.Lives));
     }
@@ -885,7 +886,7 @@ public sealed class World
             case Spell.TeslaCapacitor:
                 if (t.Charge < TeslaMin) return false;
                 Begin(t.X, t.Y);
-                foreach (var e in Enemies) if (!e.Dead && (e.Conductive || ConductiveTile(TileAt(e))) && In(t, e.X, e.Y)) hitBodies.Add(e);
+                foreach (var e in Enemies) if (!e.Dead && (e.Conductive || e.Charged > 0 || ConductiveTile(TileAt(e))) && In(t, e.X, e.Y)) hitBodies.Add(e);
                 for (int s = 0; s < Surf.Length; s++) if (Markable(s) && ConductiveTile(s) && In(t, Level.Center(s).X, Level.Center(s).Y)) hitTiles.Add(s);
                 if (hitBodies.Count == 0) return false;
                 t.Fuel = t.Charge;
@@ -1720,7 +1721,7 @@ public sealed class World
                 if (arc != null && hitBodies.FirstOrDefault() is { } from)
                 {
                     Fx.Add(new(FxKind.Arc, from.X, from.Y, arc.X, arc.Y, 0));
-                    Damage(arc, Spells[(int)Spell.LightningBolt].Damage * pot / 100, School.Storm);
+                    Damage(arc, dmg, School.Storm);
                     if (!arc.Dead) arc.Charged = ChargedTicks;
                 }
                 break;
@@ -2115,7 +2116,7 @@ public sealed class World
     }
 
     /// Direct hits, then Conduct: flood through wet/steam/spike/static tiles and soaked, charged, or ironclad bodies.
-    /// Everything struck ends up Charged, so the next bolt finds a conductor, and every Tesla Capacitor near it banks a charge.
+    /// Water and iron carry it; everything struck ends up Charged, and every Tesla Capacitor near it banks a charge.
     /// Lightning that runs along the ground (Spark, Ball Lightning) floods through the ground alone, never arcing body to body.
     void Storm(int dmg, bool superconductor, bool pierce = false, bool air = true)
     {

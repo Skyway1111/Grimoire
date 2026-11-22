@@ -1,6 +1,6 @@
 # Grimoire
 
-Combine spells and defend four maps in the Drowned Vale. [Game design](GDD.md)
+Combine spells and defend the Drowned Vale, Act I of the campaign: five Storm levels, each unlocking one spell. [Game design](GDD.md) · [Campaign](game_structure.md)
 
 Open `game/project.godot` in Godot 4.7.2 .NET and press **F5**. The game opens maximized.
 
@@ -16,21 +16,21 @@ Drag with the right or middle mouse button to orbit the battlefield. Hold **Shif
 
 | Dir | What |
 |---|---|
-| `sim/` | The game rules. Plain C#, no engine. The fifty spells (towers.md), tuning, all game text and the glossary in `Content.cs`; deliveries, payloads and reactions in `World.cs`; levels in `Levels/*.json`. |
+| `sim/` | The game rules. Plain C#, no engine. The fifty spells (towers.md), tuning, all game text and the glossary in `Content.cs`; deliveries, payloads and reactions in `World.cs`; levels in `Levels/*.json` (a campaign level offers everything its `unlocks` and the levels before it introduce). |
 | `sim.cli/` | Headless runner and design tools. |
 | `game/` | Godot front end. `SplatScene.cs` draws the battlefield and actors. `WorldView.cs` draws spells and tile states as splat particles. |
 | `art/` | Ink Studio sculptures and the asset baker. |
 | `solutions/` | Reference solutions, one per level. |
 
 ```sh
-dotnet run --project sim.cli -c Release -- show 1-4                      # map + coordinates
-dotnet run --project sim.cli -c Release -- run 1-4 solutions/1-4.json    # lab report per wave
-dotnet run --project sim.cli -c Release -- sweep 1-4 20000               # random boards -> histograms, socket and spell lift
-dotnet run --project sim.cli -c Release -- lab 1-4 3 "3,5=DragonsBreath;8,5=BackdraftCrucible;wall 8,4"      # one wave, any board
+dotnet run --project sim.cli -c Release -- show 1-5                      # map + coordinates
+dotnet run --project sim.cli -c Release -- run 1-5 solutions/1-5.json    # lab report per wave
+dotnet run --project sim.cli -c Release -- sweep 1-5 20000               # random boards -> histograms, fail curve, socket, spell and pad lift
+dotnet run --project sim.cli -c Release -- lab 1-5 3 "14,6=DragonsBreath;16,6=BackdraftCrucible;wall 10,6"    # one wave, any board, any spell
 godot --path game                                                        # play (or open game/project.godot, F5)
 godot --path game -- --replay 1-3 solutions/1-3.json                     # watch a solution
-godot --path game -- --showcase 1-4 solutions/1-4.json 9 20 8,5          # view the Causeway mid-battle
-godot --path game -- --autoplay 1-1 "2:4,5;3:8,5;go"                     # drive real input: hotkey + pad click, go = Space
+godot --path game -- --showcase 1-5 solutions/1-5.json 10 30 16,6        # view the Hollow King mid-battle
+godot --path game -- --autoplay 1-1 "3:7,2;3:12,4;go"                    # drive real input: hotkey + pad click, go = Space
 godot --path game -- --autoplay 1-1 "key:G;tap:882,194;at:300,330"       # also key:<Key>, hover/click:<pad>, at/tap:<screen px>
 ```
 

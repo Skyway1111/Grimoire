@@ -1,0 +1,9 @@
+[
+  {"wave": 1, "pedestals": {"14,6": "LightningBolt", "14,8": "LightningBolt", "11,5": "LightningBolt"}},
+  {"wave": 2, "pedestals": {"14,6": "LightningBolt", "14,8": "LightningBolt", "11,5": "LightningBolt", "16,6": "TeslaCapacitor"}},
+  {"wave": 3, "pedestals": {"14,6": "LightningBolt", "14,8": "LightningBolt", "11,5": "LightningBolt", "9,9": "LightningBolt", "16,6": "TeslaCapacitor"}},
+  {"wave": 5, "pedestals": {"14,6": "LightningBolt", "14,8": "LightningBolt", "11,5": "LightningBolt", "9,9": "LightningBolt", "16,6": "TeslaCapacitor/Overcharge", "13,10": "BallLightning"}},
+  {"wave": 6, "pedestals": {"14,6": "LightningBolt", "14,8": "LightningBolt", "11,5": "LightningBolt", "9,9": "LightningBolt", "16,6": "TeslaCapacitor/Overcharge", "13,10": "BallLightning", "8,8": "Spark+LightningBolt"}},
+  {"wave": 8, "pedestals": {"14,6": "LightningBolt", "14,8": "LightningBolt", "11,5": "LightningBolt", "9,9": "LightningBolt", "16,6": "TeslaCapacitor/Overcharge", "13,10": "BallLightning", "8,8": "Spark+LightningBolt", "12,3": "TeslaCapacitor/Overcharge"}},
+  {"wave": 10, "pedestals": {"14,6": "LightningBolt", "14,8": "LightningBolt", "11,5": "LightningBolt", "9,9": "LightningBolt", "16,6": "TeslaCapacitor/Overcharge", "13,10": "BallLightning", "8,8": "Spark+LightningBolt", "12,3": "TeslaCapacitor/Overcharge", "13,5": "TeslaCapacitor/Overcharge"}}
+]

@@ -32,7 +32,7 @@ switch (args.FirstOrDefault())
 static void Show(Level lv, string? path)
 {
     var b = path == null ? new Board() : Solution.Parse(lv, File.ReadAllText(path)).For(lv.Waves.Length - 1);
-    Console.WriteLine($"{lv.Id} {lv.Name}   gold {lv.Gold}   spells {string.Join(" ", lv.Schools)}");
+    Console.WriteLine($"{lv.Id} {lv.Name}   gold {lv.Gold}   {string.Join(" ", lv.Spells.Select(x => x.ToString()).Concat(lv.Supports.Select(x => $"/{x}")))}{(lv.Walls ? " walls" : "")}");
     Console.WriteLine("   " + string.Concat(Enumerable.Range(0, lv.W).Select(x => x % 10)));
     for (int y = 0; y < lv.H; y++)
     {
@@ -59,6 +59,8 @@ static void RunSolution(Level lv, string path)
 
 static void Lab(Level lv, int wave, string spec)
 {
+    // A sandbox: every spell and support, whatever the campaign has unlocked.
+    (lv.Spells, lv.Supports) = (AllSpells, Enum.GetValues<Support>());
     var b = new Board();
     int Xy(string xy) { var p = xy.Split(','); return int.Parse(p[1]) * lv.W + int.Parse(p[0]); }
     foreach (var part in spec.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -73,8 +75,8 @@ static void Lab(Level lv, int wave, string spec)
 static void Sweep(Level lv, int n, int seed)
 {
     var pads = Enumerable.Range(0, lv.Map.Length).Where(t => lv.Map[t] == Terrain.Pad).ToArray();
-    var sockets = Socket.All(lv.Schools).ToArray();
-    var supports = Enum.GetValues<Support>();
+    var sockets = Socket.All(lv.Spells).ToArray();
+    var supports = lv.Supports;
     var rng = new Random(seed);
     var seen = new HashSet<string>();
     var sols = new List<Solution>();
@@ -91,7 +93,7 @@ static void Sweep(Level lv, int n, int seed)
             {
                 var sock = sockets[rng.Next(sockets.Length)];
                 // A third of pedestals get a support; drop it if it doesn't fit the spell (Split on an unaimed one).
-                if (rng.Next(3) == 0 && (sock with { A = supports[rng.Next(supports.Length)] }) is { Error: null } withSupport) sock = withSupport;
+                if (supports.Length > 0 && rng.Next(3) == 0 && (sock with { A = supports[rng.Next(supports.Length)] }) is { Error: null } withSupport) sock = withSupport;
                 if (!b.Pedestals.ContainsKey(t) && rng.Next(2) == 0 && b.Cost + sock.Cost <= lv.Budget(w)) b.Pedestals[t] = sock;
             }
             if (w == 0 || b.Pedestals.Count != before) s.From[w] = b;
@@ -104,6 +106,8 @@ static void Sweep(Level lv, int n, int seed)
     Parallel.For(0, sols.Count, i => results[i] = Run.Level(lv, sols[i], stopOnFail: true));
     var won = Enumerable.Range(0, sols.Count).Where(i => results[i].Solved).ToArray();
     Console.WriteLine($"{lv.Id} {lv.Name}: solved {won.Length} / {sols.Count} distinct boards ({clock.Elapsed.TotalSeconds:0.0}s)");
+    // Where the losers fell: the level's difficulty curve.
+    Console.WriteLine("fell at " + string.Join("  ", Enumerable.Range(0, lv.Waves.Length).Select(w => $"w{w + 1}:{results.Count(r => !r.Solved && r.Waves.Length == w + 1)}")));
     if (won.Length == 0) return;
 
     Histogram("gold", won.Select(i => results[i].Gold).ToArray(), v => $"{v}");
@@ -123,11 +127,19 @@ static void Sweep(Level lv, int n, int seed)
 
     // Each spell anywhere on a board, carrier or infusion: the many-uses test (magic.md) for the whole catalogue.
     Console.WriteLine("\nspell             in wins   in all   lift");
-    var spells = AllSpells.Where(x => lv.Schools.Contains(x.SchoolOf()))
+    var spells = lv.Spells
         .Select(x => (Name: x.ToString(), Win: won.Count(i => sols[i].From.Values.Any(b => b.Pedestals.Values.Any(p => p.Carrier == x || p.Infusion == x))) / (double)won.Length,
             All: sols.Count(so => so.From.Values.Any(b => b.Pedestals.Values.Any(p => p.Carrier == x || p.Infusion == x))) / (double)sols.Count))
         .OrderByDescending(x => x.Win / Math.Max(x.All, 1e-9));
     foreach (var row in spells) Console.WriteLine($"{row.Name,-16} {row.Win,7:P0} {row.All,8:P0} {row.Win / Math.Max(row.All, 1e-9),6:0.00}x");
+
+    // Each pad built on at any wave: where the map's puzzle actually lives.
+    Console.WriteLine("\npad      in wins   in all   lift");
+    foreach (var row in pads.Select(t => (Name: $"{t % lv.W},{t / lv.W}",
+            Win: won.Count(i => sols[i].From.Values.Any(b => b.Pedestals.ContainsKey(t))) / (double)won.Length,
+            All: sols.Count(so => so.From.Values.Any(b => b.Pedestals.ContainsKey(t))) / (double)sols.Count))
+        .OrderByDescending(x => x.Win / Math.Max(x.All, 1e-9)))
+        Console.WriteLine($"{row.Name,-8} {row.Win,7:P0} {row.All,8:P0} {row.Win / Math.Max(row.All, 1e-9),6:0.00}x");
 
     foreach (var (label, key) in new (string, Func<LevelResult, int>)[] { ("gold", r => r.Gold), ("time", r => r.Ticks), ("footprint", r => r.Footprint) })
     {

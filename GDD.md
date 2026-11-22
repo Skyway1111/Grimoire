@@ -161,9 +161,7 @@ Each handcrafted level consists of:
 3. **Environmental Landmarks:** Free *Water Springs*, directional *Wind Tunnels*, *Chasms* (knockback kills / Flyer shortcuts), and *Split Lanes*.
 
 ### Campaign & Discovery Progression
-- **Act 1 (Foundations):** The vertical slice opens all ten schools and six supports for exploration across four levels (*First Rain, Kiln Road, Glass Lake, The Sunken Causeway*). In the full campaign it introduces *Tide, Storm, Flame, Frost* + basic walls/conduits, and the rest arrive in Acts 2–3.
-- **Act 2 (Matter & Force):** Introduces *Iron, Entropy, Force* + Dams & Flat-Armor enemies. Unlocks Shatter, Detonate, Wall-Slam, and Red-Hot Iron.
-- **Act 3 (Arcane Laws):** Introduces *Sympathy, Chrono, Astral* + Prism Pillars & complex multi-lane puzzles. Every prior Act's spells retroactively explode in possibility.
+- **Acts:** Ten Acts, one House each, five levels apiece; see [game_structure.md](game_structure.md).
 - **The Discovery Grimoire:** Starts mostly obscured (`[Wet] + [???] = ???`). Triggering a new reaction live in combat logs it into the Grimoire with a micro-diagram and flavor line.
 - **Objective Variety:** Standard Clear, **Endurance** (survive X minutes), **Blitz** (clear in under X seconds), **Minimalist** (max N Pedestals), and **Alchemist** (reaction kills only).
 
@@ -189,7 +187,7 @@ Act 1 fields Hollows (swarmers), Juggernauts, Wisps (flyers), Wardens (spell-war
 
 ## 10. Failure, Iteration & Optimization Metrics
 
-- **Lives:** 20 per level. A leak costs the enemy's weight (Hollow 1, Juggernaut 3, Hollow King 10); a wave that empties them falls and rewinds with lives restored.
+- **Lives:** 20 per level. A leak costs the enemy's weight (Hollow 1, Juggernaut 3; the Hollow King all 20); a wave that empties them falls and rewinds with lives restored.
 - **Zero-Punishment Loop:** If a wave leaks, players see a concise **Lab Diagnostic** (*"3x Juggernauts blocked 82% of Burning ticks with 15 Flat Armor"*) alongside a 1-click **Retry Wave (Edit Board)** button.
 - **Playback Controls:** Tactical Pause, `0.5x / 1x / 2x` speed, and tile/enemy hover inspection showing active states and timers.
 - **Opus Magnum Report (Post-Level):**

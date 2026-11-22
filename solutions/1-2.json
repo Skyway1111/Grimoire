@@ -1,1 +1,6 @@
-[ { "wave": 1, "pedestals": { "6,2": "Storm+Tide/Split" } }, { "wave": 2, "pedestals": { "6,2": "Storm+Tide/Split", "13,4": "Iron+Force" } }, { "wave": 4, "pedestals": { "6,2": "Storm+Tide/Split", "17,2": "Link+Astral", "13,4": "Iron+Force" } } ]
+[
+  {"wave": 1, "pedestals": {"4,9": "Spark+LightningBolt"}, "walls": ["4,4", "4,5", "4,6", "4,7", "6,5", "6,6", "6,7", "6,8"]},
+  {"wave": 3, "pedestals": {"4,9": "Spark+LightningBolt", "14,6": "LightningBolt"}, "walls": ["4,4", "4,5", "4,6", "4,7", "6,5", "6,6", "6,7", "6,8"]},
+  {"wave": 4, "pedestals": {"4,9": "Spark+LightningBolt", "2,7": "Spark+LightningBolt", "14,6": "LightningBolt"}, "walls": ["4,4", "4,5", "4,6", "4,7", "6,5", "6,6", "6,7", "6,8"]},
+  {"wave": 5, "pedestals": {"4,9": "Spark+LightningBolt", "2,7": "Spark+LightningBolt", "14,6": "LightningBolt", "10,3": "LightningBolt"}, "walls": ["4,4", "4,5", "4,6", "4,7", "6,5", "6,6", "6,7", "6,8"]}
+]

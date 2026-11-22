@@ -45,12 +45,9 @@ public sealed record Socket(Spell Carrier, Spell? Infusion = null, Support? A = 
         : Infusion != null && !Mastery && Carrier is Spell.TwinWaystone or Spell.SympatheticChime or Spell.MetronomeSpire or Spell.SundialPrism ? $"{Def.Name} is passive and can only be upgraded with Mastery"
         : null;
 
-    /// Every spell pairing buildable from these schools: pure, Mastery, Resonance and ordered hybrids (no supports).
-    public static IEnumerable<Socket> All(School[] schools)
-    {
-        var spells = Content.AllSpells.Where(x => schools.Contains(x.SchoolOf())).ToArray();
-        return spells.SelectMany(a => spells.Select(b => new Socket(a, b)).Prepend(new Socket(a))).Where(s => s.Error == null);
-    }
+    /// Every spell pairing buildable from these spells: pure, Mastery, Resonance and ordered hybrids (no supports).
+    public static IEnumerable<Socket> All(Spell[] spells) =>
+        spells.SelectMany(a => spells.Select(b => new Socket(a, b)).Prepend(new Socket(a))).Where(s => s.Error == null);
 }
 
 public sealed class Board
@@ -75,7 +72,7 @@ public sealed class Board
         foreach (var (t, s) in Pedestals)
         {
             if (lv.Map[t] != Terrain.Pad) return $"pedestal at {Xy(lv, t)} is not on a pad";
-            if (!lv.Schools.Contains(s.School) || s.Infusion is { } i && !lv.Schools.Contains(i.SchoolOf())) return $"{s} not available here";
+            if (!lv.Allows(s)) return $"{s} not available here";
             if (s.Error is { } e) return $"{s}: {e}";
         }
         foreach (int t in Walls)

@@ -59,6 +59,11 @@ public static class Content
     public const int SweepStep = 60, RelaySplit = 2, LightPerCast = 5, FanRays = 3;
     public const int MaxTicks = Tps * 60 * 10;
 
+    /// Each act's land, in campaign order.
+    public static readonly string[] Acts = ["The Drowned Vale"];
+    public static string Roman(int n) => n <= 0 ? "" : Numerals.First(d => d.V <= n) is var d ? d.S + Roman(n - d.V) : "";
+    static readonly (int V, string S)[] Numerals = [(10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")];
+
     public static string Sec(int ticks) => $"{ticks / (double)Tps:0.#} s";
     public static string Tiles(int milli) => $"{milli / (double)Tile:0.#}";
 
@@ -71,7 +76,7 @@ public static class Content
             $"Coats hit tiles Wet for {Sec(WetTicks)} and leaves foes Soaked for {Sec(SoakTicks)}. Deals no direct damage",
             "Tide-callers never strike a foe; they drown the ground beneath them."),
         new("Storm", "Tempest", "Applies Charged & chains through water/iron",
-            $"Applies Charged and chains through Wet ground, Steam, and iron, arcing between Soaked, Charged, and Ironclad foes within {Tiles(ArcReach)} tile",
+            $"Applies Charged and chains through Wet ground, Steam, and iron, arcing between Soaked and Ironclad foes within {Tiles(ArcReach)} tile",
             "Stolen by lightning-catchers who nailed copper into mountain peaks."),
         new("Frost", "Cryomancy", "Applies Chilled; freezes Soaked foes & Wet tiles",
             $"Applies Chilled (-{ChillSlowPct}% speed per stack; {ChillToFreeze} stacks turn Frozen for {Sec(FreezeTicks)}). Freezes Soaked foes immediately and turns Wet ground to Ice",
@@ -133,7 +138,7 @@ public static class Content
             "Abyssal Jet", "Also drains Steam clouds and triples the jet's reach", "Drains hit Wet tiles for bonus Armor-piercing damage"),
         // Storm
         new("Lightning Bolt", 4500, 18, 12, 35, true, false, false, "Chain bolt",
-            $"Strikes one foe and chains through connected Wet ground, Steam, and iron, arcing between Soaked, Charged, and Ironclad foes within {Tiles(ArcReach)} tile.",
+            $"Strikes one foe and chains through connected Wet ground, Steam, and iron, arcing between Soaked and Ironclad foes within {Tiles(ArcReach)} tile.",
             "Superconductor", "Arcs reach twice as far and leap across 1 dry tile", "Arcs to 1 additional nearby foe"),
         new("Spark", 3500, 10, 5, 35, true, false, false, "Bouncing spark",
             "Fires fast ground sparks that bounce off walls and road edges, hitting again after every bounce. Chains through ground tiles only.",
@@ -145,7 +150,7 @@ public static class Content
             "Strings a live wire to the nearest Iron Spike or tower in range, zapping every foe that crosses it.",
             "Tri-Grid", "Connects to two anchors at once; the triangle between them pulls foes inward", "Electrifies hit tiles so they conduct lightning"),
         new("Tesla Capacitor", 4000, 20, 6, 40, false, true, true, "Charge burst",
-            $"Never attacks alone. Banks a charge whenever another tower leaves a nearby foe Charged; at {TeslaMin}+ charges, blasts all conductive foes and tiles through Armor ({TeslaPerCharge} dmg/charge).",
+            $"Never attacks alone. Banks a charge whenever another tower leaves a nearby foe Charged; at {TeslaMin}+ charges, blasts every Charged or conductive foe and tile in range through Armor ({TeslaPerCharge} dmg/charge).",
             "Arc Dynamo", "Discharge also pulls Ironclad foes toward the capacitor or nearest Iron Spike", "Deals double damage (ignoring Armor) to Charged foes"),
         // Frost
         new("Rime Nova", 2000, 32, 3, 30, false, true, false, "Frost nova",
@@ -285,7 +290,7 @@ public static class Content
 
     public static readonly ReactionDef[] Reactions =
     [
-        new("Conduct", School.Tide, School.Storm, "Wet + Storm", $"Lightning chains across connected Wet ground, Steam, and iron for full damage, and arcs between conductive foes within {Tiles(ArcReach)} tile. Leaves all targets Charged."),
+        new("Conduct", School.Tide, School.Storm, "Wet + Storm", $"Lightning chains across connected Wet ground, Steam, and iron for full damage, and arcs between Soaked and Ironclad foes within {Tiles(ArcReach)} tile. Leaves all targets Charged."),
         new("Boil", School.Tide, School.Flame, "Wet + Flame", $"Fire meeting water boils into Steam over the tile and its neighbors for {Sec(SteamTicks)}. Consumes the fire and water."),
         new("Flash Freeze", School.Tide, School.Frost, "Wet + Frost", $"Frost freezes a Soaked foe immediately (skipping {ChillToFreeze} Chilled stacks) and turns Wet ground into Ice."),
         new("Melt", School.Frost, School.Flame, "Ice + Flame", "Fire melts Ice back into Wet ground."),
@@ -314,7 +319,7 @@ public static class Content
         new("wisp",       "Wisp",         65, 60, 0, 1,  1, true,  false, false, "Flying (ignores ground tiles until Grounded)."),
         new("warden",     "Warden",      140, 40, 1, 1,  2, false, true,  false, "Ward blocks 1 hit every 3 s."),
         new("tideborn",   "Tideborn",    180, 36, 0, 1,  2, false, false, true,  "Always Soaked; leaves Wet ground as it walks."),
-        new("king",       "Hollow King", 3200, 18, 6, 4, 10, false, true,  false, "High Armor, Ward, and Very Heavy (moves 1/4 as far from pulls/pushes)."),
+        new("king",       "Hollow King", 3200, 18, 6, 4, 20, false, true,  false, "High Armor, Ward, and Very Heavy (moves 1/4 as far from pulls/pushes)."),
     }.ToDictionary(e => e.Key);
     /// The Quarry Effigy's doll: an Enemy so spells can strike it, standing still, never counted.
     public static readonly EnemyDef Doll = new("effigy", "Effigy", 1_000_000, 0, 0, 99, 0, false, false, false, "A stone dummy linked to a foe.");
@@ -326,7 +331,7 @@ public static class Content
         ("Steam", null, $"Air cloud · {Sec(SteamTicks)}", $"Slows by {SteamSlowPct}%, conducts lightning, and leaves foes inside Soaked (including Flying). Condenses into Wet ground."),
         ("Burning", School.Flame, $"Status · {Sec(BurnTicks)}", $"{BurnDamage} damage every {Sec(BurnEvery)} (reduced by Armor). Jumps to dry foes within {Tiles(BurnSpread)} tiles at -1 damage."),
         ("Ember", School.Flame, $"Ground · {Sec(EmberTicks)}", "Ignites grounded foes that walk across it with Burning."),
-        ("Charged", School.Storm, $"Status · {Sec(ChargedTicks)}", "Applied by lightning. Conducts future lightning arcs to nearby conductive foes."),
+        ("Charged", School.Storm, $"Status · {Sec(ChargedTicks)}", "Applied by lightning. Feeds nearby Tesla Capacitors and marks the foe for their blast."),
         ("Chilled", School.Frost, $"Status · {Sec(ChillTicks)}", $"Each stack slows by {ChillSlowPct}%; 3 stacks turn Frozen. Cleared by fire."),
         ("Frozen", School.Frost, $"Status · {Sec(FreezeTicks)}", "Cannot move, cannot be pulled, and does not conduct. Shattered by Iron or 3 direct hits."),
         ("Ice", School.Frost, $"Ground · {Sec(IceTicks)}", "Melts back to Wet over time. Bounces Astral beams and triples Tide knockback distance."),

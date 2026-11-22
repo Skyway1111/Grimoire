@@ -1,62 +1,45 @@
 {
-  "name": "The Sunken Causeway",
-  "hint": "Two roads meet before the causeway. Wisps are Flying, Wardens block 1 hit every 3 s, and the Hollow King arrives last.",
-  "gold": 200,
+  "name": "The Switchback",
+  "hint": "A Static Cage strings a live wire to the nearest tower in range and shocks every foe that crosses it. Stretch it across the switchbacks.",
+  "unlocks": [ "StaticCage", "Overcharge" ],
+  "gold": 220,
   "map": [
-    "TTTTTTTTTTTSTTTTTTTTTT",
-    "TTT##R##I##.##I##TTTTT",
-    "TT####o####.#o#####TTT",
-    "TT##R######.####o##TTT",
-    "S........~~.......#TTT",
-    "TT#o####o###o####.#TTT",
-    "TTwww###wwww###o#.#TTT",
-    "Twwww#o#wwww#o###.#TTT",
-    "Tww#..~~~..~~~....##TT",
-    "Tww#.#o##wwww#o##o#TTT",
-    "TT#H................G#",
-    "TTT##o#####o####o###TT",
+    "TTTTTSTTTTTTTTTTTTTTTT",
+    "TTTT#.############wwTT",
+    "TTTTR.##o###o##o#ITwwT",
+    "T##T#............#TwTT",
+    "TTR#R##o##o##o##.#TTTT",
+    "TT###....~~~~....#TTTT",
+    "TTT##.##o###o##o#R###T",
+    "TTTT#................G",
+    "TTTTI##o##o##o#####RTT",
+    "TTTT##############TTTT",
+    "TTTTTT##T#H##TwwwTTTTT",
+    "TTTTTTTTTTTTTTTwwTTTTT",
     "TTTTTTTTTTTTTTTTTTTTTT"
   ],
   "waves": [
-    { "groups": [ { "enemy": "hollow", "count": 15, "every": 0.4, "spawn": 1 } ] },
-    { "income": 50, "groups": [
-      { "enemy": "hollow", "count": 13, "every": 0.4, "spawn": 0 },
-      { "enemy": "hollow", "count": 13, "every": 0.4, "spawn": 1, "delay": 2 } ] },
-    { "income": 50, "groups": [
-      { "enemy": "wisp", "count": 12, "every": 0.7, "spawn": 0 },
-      { "enemy": "hollow", "count": 24, "every": 0.3, "spawn": 1 } ] },
+    { "groups": [ { "enemy": "hollow", "count": 30, "every": 0.3 } ] },
     { "income": 60, "groups": [
-      { "enemy": "juggernaut", "count": 4, "every": 2.5, "spawn": 1 },
-      { "enemy": "hollow", "count": 24, "every": 0.3, "spawn": 0, "delay": 2 } ] },
+      { "enemy": "juggernaut", "count": 3, "every": 3 },
+      { "enemy": "hollow", "count": 20, "every": 0.3, "delay": 4 } ] },
     { "income": 60, "groups": [
-      { "enemy": "tideborn", "count": 8, "every": 1.8, "spawn": 0 },
-      { "enemy": "warden", "count": 6, "every": 2.5, "spawn": 1, "delay": 3 } ] },
+      { "enemy": "hollow", "count": 40, "every": 0.22 },
+      { "enemy": "wisp", "count": 6, "every": 1.0, "delay": 5 } ] },
     { "income": 70, "groups": [
-      { "enemy": "hollow", "count": 47, "every": 0.2, "spawn": 1 },
-      { "enemy": "hollow", "count": 47, "every": 0.2, "spawn": 0, "delay": 4 },
-      { "enemy": "juggernaut", "count": 5, "every": 3, "spawn": 1, "delay": 6 } ] },
+      { "enemy": "juggernaut", "count": 6, "every": 2.5 },
+      { "enemy": "warden", "count": 12, "every": 1.0, "delay": 3 } ] },
+    { "income": 70, "groups": [ { "enemy": "hollow", "count": 60, "every": 0.15 } ] },
     { "income": 70, "groups": [
-      { "enemy": "warden", "count": 13, "every": 1.5, "spawn": 0 },
-      { "enemy": "wisp", "count": 22, "every": 0.5, "spawn": 1, "delay": 2 } ] },
+      { "enemy": "juggernaut", "count": 8, "every": 2 },
+      { "enemy": "hollow", "count": 30, "every": 0.25, "delay": 4 },
+      { "enemy": "wisp", "count": 6, "every": 1.0, "delay": 8 } ] },
     { "income": 80, "groups": [
-      { "enemy": "juggernaut", "count": 17, "every": 1.4, "spawn": 1 },
-      { "enemy": "tideborn", "count": 10, "every": 2, "spawn": 0, "delay": 3 } ] },
-    { "income": 80, "groups": [
-      { "enemy": "hollow", "count": 86, "every": 0.15, "spawn": 1 },
-      { "enemy": "wisp", "count": 27, "every": 0.4, "spawn": 0, "delay": 3 } ] },
+      { "enemy": "warden", "count": 20, "every": 0.8 },
+      { "enemy": "hollow", "count": 50, "every": 0.18, "delay": 4 } ] },
     { "income": 90, "groups": [
-      { "enemy": "juggernaut", "count": 14, "every": 1.5, "spawn": 0 },
-      { "enemy": "warden", "count": 18, "every": 1.2, "spawn": 1 },
-      { "enemy": "tideborn", "count": 10, "every": 2, "spawn": 1, "delay": 8 } ] },
-    { "income": 100, "groups": [
-      { "enemy": "hollow", "count": 73, "every": 0.15, "spawn": 0 },
-      { "enemy": "hollow", "count": 73, "every": 0.15, "spawn": 1, "delay": 3 },
-      { "enemy": "juggernaut", "count": 18, "every": 1, "spawn": 1, "delay": 6 },
-      { "enemy": "wisp", "count": 22, "every": 0.5, "spawn": 0, "delay": 10 } ] },
-    { "income": 110, "groups": [
-      { "enemy": "king", "count": 1, "spawn": 1, "delay": 6 },
-      { "enemy": "juggernaut", "count": 12, "every": 2, "spawn": 0 },
-      { "enemy": "warden", "count": 16, "every": 1.5, "spawn": 1 },
-      { "enemy": "hollow", "count": 75, "every": 0.25, "spawn": 0, "delay": 4 } ] }
+      { "enemy": "juggernaut", "count": 12, "every": 1.6 },
+      { "enemy": "hollow", "count": 60, "every": 0.15, "delay": 4 },
+      { "enemy": "wisp", "count": 10, "every": 0.9, "delay": 10 } ] }
   ]
 }

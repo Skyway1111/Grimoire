@@ -1,31 +1,30 @@
 {
   "name": "First Rain",
-  "hint": "Tide wets the road and leaves foes Soaked; Storm chains through everything Wet.",
-  "gold": 150,
+  "hint": "Foes standing in spring water carry lightning: a bolt on one strikes everyone in the pool.",
+  "unlocks": [ "LightningBolt" ],
+  "gold": 80,
   "map": [
     "TTTTTTTTTTTTTTTTTTTTTT",
-    "TTTTT##TTTTTTTwwwTTTTT",
-    "TTT#R###TT###wwwww#TTT",
-    "TT###I###########TTTTT",
-    "S.........~~~......#TT",
-    "T#R#o###o###o###o#.#TT",
-    "TT#................#TT",
-    "TT#.##o###o###o###o##T",
-    "TT#................GTT",
-    "TTT###R####www###I#TTT",
+    "TTTTT##TTTTTTTTwwwTTTT",
+    "TTT#R##o#####o##wwww#T",
+    "S.......~~~~.......#TT",
+    "TT#R#o######o###o#.#TT",
+    "TT#....~.~.~.......#TT",
+    "TT#.###o####o###o###TT",
+    "TT#.................GT",
+    "TTT##R####o####o##I#TT",
     "TTTT#####H##wwww###TTT",
     "TTTTTT####TTTwwTTTTTTT",
+    "TTTTTTTTTTTTTTTTTTTTTT",
     "TTTTTTTTTTTTTTTTTTTTTT"
   ],
   "waves": [
-    { "groups": [ { "enemy": "hollow", "count": 10, "every": 0.6 } ] },
-    { "income": 60, "groups": [ { "enemy": "hollow", "count": 16, "every": 0.45 } ] },
-    { "income": 60, "groups": [ { "enemy": "hollow", "count": 24, "every": 0.35 } ] },
-    { "income": 70, "groups": [
-      { "enemy": "hollow", "count": 20, "every": 0.4 },
-      { "enemy": "wisp", "count": 6, "every": 1.0, "delay": 3 } ] },
+    { "groups": [ { "enemy": "hollow", "count": 12, "every": 0.6 } ] },
+    { "income": 75, "groups": [ { "enemy": "hollow", "count": 28, "every": 0.4 } ] },
+    { "income": 75, "groups": [ { "enemy": "hollow", "count": 36, "every": 0.75 } ] },
+    { "income": 75, "groups": [ { "enemy": "hollow", "count": 70, "every": 0.25 } ] },
     { "income": 80, "groups": [
-      { "enemy": "hollow", "count": 30, "every": 0.3 },
-      { "enemy": "juggernaut", "count": 2, "every": 4, "delay": 2 } ] }
+      { "enemy": "hollow", "count": 40, "every": 0.75 },
+      { "enemy": "hollow", "count": 70, "every": 0.25, "delay": 14 } ] }
   ]
 }
